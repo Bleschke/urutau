@@ -21,4 +21,6 @@ FROM iridium-${IRIDIUM} AS iridium
 
 FROM ghcr.io/mateuspestana/urutau-api:${BASE}
 COPY --from=iridium /opt/iridium/ /usr/local/bin/
+# deps que a imagem base (anterior a estas features) não tem: numpy (decodificadores) e python-multipart (upload do backup)
+RUN pip install --no-cache-dir numpy==2.2.1 python-multipart==0.0.20
 COPY app /app/app
