@@ -5,7 +5,7 @@ import { api } from './api'
 import type { DatalinkStats, LogStats, ObsSource, ObsStats, RangeSummary, SatPass, Sighting, SstvPass, StationEvent, StationStatus } from './api'
 import type { AdsbSummary } from './AdsbPanel'
 import type { PcmAudio } from './useAudio'
-import { eventKind, fmtDate, fmtNum, t, tApi } from './i18n'
+import { eventKind, fmtDate, fmtNum, t, tApi, tn } from './i18n'
 import { ago } from './decoderUtil'
 
 type Props = {
@@ -69,7 +69,7 @@ export function Overview({ status, range, adsb, audio, goto, visible }: Props) {
       <section className="panel ov-mode">
         <div className="panel-head">
           <h2>{t('Dongle')}</h2>
-          <p>{status?.dual ? t('Dois dongles · ADS-B contínuo') : t('RTL-SDR · um modo por vez')}</p>
+          <p>{status?.receivers?.length ? tn('{n} receptor com função', '{n} receptores com função', status.receivers.length) : status?.dual ? t('Dois dongles · ADS-B contínuo') : t('RTL-SDR · um modo por vez')}</p>
         </div>
         <dl className="ov-dl">
           <dt>ultrafeeder</dt>

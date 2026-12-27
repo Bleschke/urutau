@@ -1,4 +1,5 @@
 // Autor: Matheus C. Pestana
+import { isOn, ownRx, runOf } from './receivers'
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './api'
@@ -165,7 +166,8 @@ export function Sats({ status, busy, visible, run, flash, goto }: Props) {
   const [skyNow, setSkyNow] = useState<SatNow[]>([])
   const [viewer, setViewer] = useState<Viewer | null>(null)
   const [zoom, setZoom] = useState(1)
-  const running = status?.mode === 'sat'
+  const running = isOn(status, 'sat')
+  const own = ownRx(status, 'sat')
 
   useConfigOnce(status, (c) => {
     if (c.sat_gain != null) setGain(c.sat_gain)
@@ -416,7 +418,7 @@ export function Sats({ status, busy, visible, run, flash, goto }: Props) {
   }
 
   const capture = (p: SatPass) => run('sat', { sat: p.sat, duration: Math.max(60, Math.round(p.los - Date.now() / 1000 + 20)), gain })
-  const params = status?.params as { sat?: string; until?: number; dir?: string } | undefined
+  const params = runOf(status, 'sat').params as { sat?: string; until?: number; dir?: string } | undefined
 
   return (
     <>
@@ -506,7 +508,7 @@ export function Sats({ status, busy, visible, run, flash, goto }: Props) {
             {t('Capturar sozinho toda passagem Meteor acima da elevação mínima')}
           </label>
           {running && (
-            <button disabled={locked} onClick={() => run('adsb', {})}>
+            <button disabled={locked} onClick={() => (own ? api.receiverRestart(own.serial).catch((e) => flash(String(e))) : run('adsb', {}))}>
               <Icon name="stop" /> {t('Parar captura')}
             </button>
           )}

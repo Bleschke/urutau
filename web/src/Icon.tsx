@@ -13,6 +13,8 @@ const PATHS = {
   registro: 'M5 3h14v18H5zM9 8h6M9 12h6M9 16h4',
   agenda: 'M3 5h18v16H3zM7 3v4M17 3v4M3 10h18M7 14h2M12 14h2M7 17h2',
   alcance: 'M12 2a10 10 0 1 0 10 10M12 7a5 5 0 1 0 5 5M12 12l8-8',
+  receptores: 'M3 14h18v6H3zM7 17h.01M11 17h6M8 14V8M16 14V8M5 5q3-3 6 0M13 5q3-3 6 0',
+  feeders: 'M12 21v-9M8 21h8M12 3v6M9 6l3-3 3 3M6.5 6.5a7.5 7.5 0 0 0 0 10.5M17.5 6.5a7.5 7.5 0 0 1 0 10.5',
   saude: 'M9 4h6v5h5v6h-5v5H9v-5H4V9h5z',
   graficos: 'M4 3v17h17M8 16v-5M13 16V5M18 16V8',
   experimentos: 'M8 3h8M10 3v7l-7 11h18l-7-11V3M8 14h8',

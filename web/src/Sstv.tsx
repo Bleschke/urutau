@@ -1,4 +1,5 @@
 // Autor: Matheus C. Pestana
+import { isOn, ownRx } from './receivers'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from './api'
 import type { SstvCapture, SstvEvent, SstvEventsResponse, SstvManualEvent, SstvPass, StationStatus } from './api'
@@ -107,7 +108,8 @@ export function Sstv({ status, busy, visible, run, listen, listening, flash }: P
     freq: 437.55,
     mode: 'robot36',
   }))
-  const running = status?.mode === 'sstv'
+  const running = isOn(status, 'sstv')
+  const own = ownRx(status, 'sstv')
 
   useConfigOnce(status, (c) => {
     if (c.sstv_auto != null) setAuto(c.sstv_auto)
@@ -291,7 +293,7 @@ export function Sstv({ status, busy, visible, run, listen, listening, flash }: P
             {t('Capturar sozinho as passagens durante os eventos (tem prioridade sobre o Meteor)')}
           </label>
           {running && (
-            <button disabled={locked} onClick={() => run('adsb', {})}>
+            <button disabled={locked} onClick={() => (own ? api.receiverRestart(own.serial).catch((e) => flash(String(e))) : run('adsb', {}))}>
               <Icon name="stop" /> {t('Parar captura')}
             </button>
           )}

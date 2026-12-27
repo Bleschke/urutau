@@ -16,6 +16,9 @@ const DATASETS: { id: keyof RetentionConfig | 'recordings'; label: string; expor
   { id: 'aprs', label: markApi('APRS'), exportAs: 'aprs' },
   { id: 'ism', label: markApi('ISM'), exportAs: 'ism' },
   { id: 'sonde', label: markApi('Sondas'), exportAs: 'sonde' },
+  { id: 'stdc', label: 'Inmarsat-C', exportAs: 'stdc' },
+  { id: 'orbcomm', label: 'Orbcomm', exportAs: 'orbcomm' },
+  { id: 'iridium', label: 'Iridium', exportAs: 'iridium' },
   { id: 'alerts', label: markApi('Alertas'), exportAs: 'alerts' },
   { id: 'range', label: markApi('Alcance'), exportAs: 'range' },
   { id: 'health', label: markApi('Saúde (ruído)'), exportAs: 'health' },
@@ -38,6 +41,8 @@ export function DataPanel({ config, setConfig, flash, disabled }: Props) {
   const [until, setUntil] = useState('')
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
+  const [restoreConfirm, setRestoreConfirm] = useState('')
+  const [restoreFile, setRestoreFile] = useState<File | null>(null)
 
   const retention: RetentionConfig = {
     ...(summary?.retention || {}),
@@ -228,6 +233,50 @@ export function DataPanel({ config, setConfig, flash, disabled }: Props) {
           {t('Apagar agora')}
         </button>
       </div>
+
+      <div className="panel-head" style={{ marginTop: 20 }}>
+        <h3>{t('Backup e restauração')}</h3>
+        <p>{t('Um .zip com a configuração e os bancos dos decodificadores. Imagens e gravações ficam de fora.')}</p>
+      </div>
+      <div className="row">
+        <a className="btn-link primary" href={api.backupUrl()} download>
+          {t('Baixar backup')}
+        </a>
+      </div>
+      <div className="row" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+        <input type="file" accept=".zip" disabled={locked} onChange={(e) => setRestoreFile(e.target.files?.[0] ?? null)} />
+        <input
+          placeholder={t('digite RESTAURAR')}
+          value={restoreConfirm}
+          disabled={locked || !restoreFile}
+          onChange={(e) => setRestoreConfirm(e.target.value)}
+        />
+        <button
+          type="button"
+          className="danger"
+          disabled={locked || busy || !restoreFile || restoreConfirm.trim() !== 'RESTAURAR'}
+          onClick={async () => {
+            if (!restoreFile) return
+            setBusy(true)
+            try {
+              const fd = new FormData()
+              fd.append('file', restoreFile)
+              fd.append('confirm', restoreConfirm.trim())
+              const r = await api.restore(fd)
+              flash(t('Restaurados {n} arquivos. Reinicie a estação.', { n: r.restored.length }))
+              setRestoreFile(null)
+              setRestoreConfirm('')
+            } catch (e) {
+              flash(String(e))
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          {t('Restaurar (apaga os dados atuais)')}
+        </button>
+      </div>
+      <p className="hint">{t('Restaurar sobrescreve a configuração e os bancos atuais. Reinicie a estação depois.')}</p>
 
       <label className="check-row" style={{ marginTop: 16 }}>
         <input

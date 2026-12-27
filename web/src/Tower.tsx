@@ -1,4 +1,5 @@
 // Autor: Matheus C. Pestana
+import { isOn, ownRx } from './receivers'
 /** Consola estilo torre de controle: tráfego ADS-B + feed ACARS/VDL2, sem mapa. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AdsbMap } from './AdsbMap'
@@ -52,9 +53,9 @@ export function Tower({ aircraft, status, busy, visible, center, run, onExit }: 
   const lastId = useRef(0)
   const listRef = useRef<HTMLDivElement>(null)
 
-  const mode = status?.mode || ''
   const uf = Boolean(status?.ultrafeeder?.running)
-  const acarsOn = mode === 'acars' || mode === 'vdl2'
+  const acarsOn = isOn(status, 'acars', 'vdl2')
+  const acarsOwn = Boolean(ownRx(status, 'acars') || ownRx(status, 'vdl2'))
   const dual = Boolean(status?.dual)
 
   const loadDl = useCallback(async () => {
@@ -181,7 +182,7 @@ export function Tower({ aircraft, status, busy, visible, center, run, onExit }: 
               ADS-B
             </button>
           ) : null}
-          {!acarsOn ? (
+          {acarsOwn ? null : !acarsOn ? (
             <button type="button" disabled={locked || (uf && !dual)} onClick={startAcars}>
               <Icon name="radio" /> ACARS
             </button>

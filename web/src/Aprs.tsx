@@ -1,4 +1,5 @@
 // Autor: Matheus C. Pestana
+import { isOn } from './receivers'
 import { DeviceHistory } from './DeviceHistory'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
@@ -49,7 +50,7 @@ function colorOf(sym: string, table: string): string {
 }
 
 export function Aprs({ status, busy, visible, center, run }: Props) {
-  const running = status?.mode === 'aprs'
+  const running = isOn(status, 'aprs')
   const { objects, stats } = useObs('aprs', { visible, running, sinceH: 24 * 7 })
   const [freq, setFreq] = useState(145.57)
   const [gain, setGain] = useState(40)

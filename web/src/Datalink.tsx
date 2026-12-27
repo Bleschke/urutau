@@ -1,4 +1,5 @@
 // Autor: Matheus C. Pestana
+import { isOn } from './receivers'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import type { DatalinkMsg, DatalinkStats, StationStatus } from './api'
@@ -65,7 +66,7 @@ export function Datalink({ status, busy, visible, run }: Props) {
   const cfgLoaded = useRef(false)
 
   const mode = status?.mode
-  const running = mode === 'acars' || mode === 'vdl2'
+  const running = isOn(status, 'acars', 'vdl2')
   const live = visible || running
 
   // como no resto do painel: a config só preenche os campos na primeira carga
@@ -155,7 +156,7 @@ export function Datalink({ status, busy, visible, run }: Props) {
               onClick={() => setSource(s)}
             >
               {t(INFO[s].title)}
-              {mode === s ? <span className="tab-badge live" title={t('Decodificando agora')} /> : null}
+              {isOn(status, s) ? <span className="tab-badge live" title={t('Decodificando agora')} /> : null}
             </button>
           ))}
           <span className="muted">
@@ -197,9 +198,9 @@ export function Datalink({ status, busy, visible, run }: Props) {
         </p>
         <div className="row">
           <button className="primary" disabled={locked || tooWide || !freqs.length} onClick={start}>
-            <Icon name="play" /> {mode === source ? t('Reiniciar {x}', { x: t(INFO[source].title) }) : t('Decodificar {x}', { x: t(INFO[source].title) })}
+            <Icon name="play" /> {isOn(status, source) ? t('Reiniciar {x}', { x: t(INFO[source].title) }) : t('Decodificar {x}', { x: t(INFO[source].title) })}
           </button>
-          {running && (
+          {(mode === 'acars' || mode === 'vdl2') && (
             <button disabled={locked} onClick={() => run('adsb', {})}>
               <Icon name="stop" /> {t('Parar e voltar ao ADS-B')}
             </button>
@@ -282,6 +283,8 @@ export function Datalink({ status, busy, visible, run }: Props) {
             ['', t('Todas')],
             ['acars', 'ACARS'],
             ['vdl2', 'VDL2'],
+            ['aero', 'Inmarsat Aero'],
+            ['iridium', 'Iridium'],
           ].map(([v, l]) => (
             <button key={v} type="button" className={filterSrc === v ? 'on' : ''} onClick={() => setFilterSrc(v)}>
               {l}
@@ -322,7 +325,7 @@ export function Datalink({ status, busy, visible, run }: Props) {
                   >
                     <td>{clock(m.ts)}</td>
                     <td>
-                      <span className="muted">{m.source === 'vdl2' ? 'VDL2' : 'ACARS'}</span> {m.freq_mhz != null ? fmtNum(m.freq_mhz, 3) : ''}
+                      <span className="muted">{{ acars: 'ACARS', vdl2: 'VDL2', aero: 'Aero', iridium: 'Iridium' }[m.source]}</span> {m.freq_mhz != null ? fmtNum(m.freq_mhz, 3) : ''}
                       {m.level != null ? <span className="muted"> · {fmtNum(m.level, 0)} dB</span> : null}
                     </td>
                     <td>

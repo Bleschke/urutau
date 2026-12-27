@@ -1,4 +1,5 @@
 // Autor: Matheus C. Pestana
+import { isOn } from './receivers'
 import { DeviceHistory } from './DeviceHistory'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
@@ -48,7 +49,7 @@ const parse = (s: string) =>
     .filter((n) => Number.isFinite(n) && n > 0)
 
 export function Ism({ status, busy, visible, run }: Props) {
-  const running = status?.mode === 'ism'
+  const running = isOn(status, 'ism')
   const { objects, stats } = useObs('ism', { visible, running, sinceH: 24 * 7 })
   const [freqs, setFreqs] = useState('433.92')
   const [gain, setGain] = useState(0)

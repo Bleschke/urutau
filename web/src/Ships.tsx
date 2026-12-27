@@ -1,4 +1,5 @@
 // Autor: Matheus C. Pestana
+import { isOn } from './receivers'
 import { DeviceHistory } from './DeviceHistory'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
@@ -86,7 +87,7 @@ const LABELS: Record<string, string> = {
 }
 
 export function Ships({ status, busy, visible, center, run }: Props) {
-  const running = status?.mode === 'ais'
+  const running = isOn(status, 'ais')
   const [sinceH, setSinceH] = useStored('ais-since', 24)
   const { objects, stats } = useObs('ais', { visible, running, sinceH })
   const [gain, setGain] = useState(40)

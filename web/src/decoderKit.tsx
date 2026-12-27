@@ -5,6 +5,7 @@ import type { ObsStats, StationStatus } from './api'
 import { ago, fmtBytes } from './decoderUtil'
 import { Icon } from './Icon'
 import { t } from './i18n'
+import { isOn, ownRx, runOf, rxLabel } from './receivers'
 import { useAuth } from './useAuth'
 
 type PanelProps = {
@@ -13,7 +14,7 @@ type PanelProps = {
   mode: string
   status: StationStatus | null
   busy: boolean
-  stats: ObsStats | null
+  stats: { session: Pick<NonNullable<ObsStats['session']>, 'started' | 'count' | 'last_ts'> | null; log: string[]; db_bytes: number | null } | null
   onStart: () => void
   onStop: () => void
   startLabel: string
@@ -55,7 +56,8 @@ export function ExportLinks({
 export function DecoderPanel(p: PanelProps) {
   const { canControl } = useAuth()
   const locked = p.busy || !canControl
-  const running = p.status?.mode === p.mode
+  const running = isOn(p.status, p.mode)
+  const own = ownRx(p.status, p.mode)
   const sess = p.stats?.session
   return (
     <section className="panel dec-panel">
@@ -68,16 +70,17 @@ export function DecoderPanel(p: PanelProps) {
         <button className="primary" disabled={locked} onClick={p.onStart}>
           <Icon name="play" /> {running ? t('Reiniciar') : p.startLabel}
         </button>
-        {running && (
+        {p.status?.mode === p.mode && (
           <button disabled={locked} onClick={p.onStop}>
             <Icon name="stop" /> {t('Parar e voltar ao ADS-B')}
           </button>
         )}
         {running ? (
           <span className="muted">
-            <span className="tab-badge live" /> {t('rodando há {t}', { t: ago(p.status?.started_at) })}
+            <span className="tab-badge live" /> {t('rodando há {t}', { t: ago(runOf(p.status, p.mode).started_at) })}
           </span>
         ) : null}
+        {own ? <a href="#receptores">{t('receptor próprio: {r}', { r: rxLabel(own) })}</a> : null}
       </div>
       {p.extra}
       <div className="range-stats dec-cards">
@@ -95,10 +98,12 @@ export function DecoderPanel(p: PanelProps) {
             <b>{c.value}</b>
           </div>
         ))}
-        <div className="card">
-          {t('Banco')}
-          <b>{p.stats ? fmtBytes(p.stats.db_bytes) : '—'}</b>
-        </div>
+        {p.stats?.db_bytes === null ? null : (
+          <div className="card">
+            {t('Banco')}
+            <b>{p.stats ? fmtBytes(p.stats.db_bytes) : '—'}</b>
+          </div>
+        )}
       </div>
       {running && sess && sess.count === 0 && p.empty ? <p className="hint">{p.empty}</p> : null}
       {p.stats?.log.length ? (

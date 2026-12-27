@@ -17,6 +17,9 @@ export function usePcmAudio() {
   const [soundOn, setSoundOnState] = useState(false)
   const [soundError, setSoundError] = useState('')
   const [recording, setRecording] = useState(false)
+  /** serial do receptor dedicado que está sendo ouvido; vazio = o principal */
+  const [rx, setRx] = useState('')
+  const rxRef = useRef('')
 
   const wsRef = useRef<WebSocket | null>(null)
   const ctxRef = useRef<AudioContext | null>(null)
@@ -73,13 +76,18 @@ export function usePcmAudio() {
     setPlaying(false)
   }, [])
 
-  const start = useCallback(async () => {
+  /** Sem argumento, reconecta ao mesmo receptor. */
+  const start = useCallback(async (serial?: string) => {
     stop()
+    if (serial !== undefined) {
+      rxRef.current = serial
+      setRx(serial)
+    }
     ringRef.current.fill(0)
     writePosRef.current = 0
     totalRef.current = 0
     if (soundRef.current) await setSoundOn(true)
-    const ws = new WebSocket(audioWsUrl())
+    const ws = new WebSocket(audioWsUrl(rxRef.current))
     ws.binaryType = 'arraybuffer'
     wsRef.current = ws
 
@@ -218,6 +226,7 @@ export function usePcmAudio() {
 
   return {
     playing,
+    rx,
     sampleRate,
     soundOn,
     soundError,

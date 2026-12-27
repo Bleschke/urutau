@@ -16,7 +16,52 @@ export type StationStatus = {
   dual?: boolean
   adsb_serial?: string
   sdr_serial?: string
+  has_main?: boolean
+  receivers?: ReceiverStatus[]
   config?: StationConfig
+}
+
+export type ReceiverStatus = {
+  serial: string
+  name: string
+  role: string
+  mode: string
+  state: 'running' | 'standby' | 'starting' | 'waiting' | 'missing' | 'adsb' | 'pulling'
+  params: Record<string, unknown>
+  started_at: number
+  last_error: string
+  listeners: number
+  rds?: { ps?: string; radiotext?: string }
+}
+export type ReceiverIn = { serial: string; name: string; mode: string; freq: number | null; freqs: number[] | null; gain: number | null; rate?: number | null; bias?: boolean }
+export type ReceiverItem = ReceiverIn & { present: boolean; ambiguous: boolean; log: string[] }
+export type ReceiversView = {
+  items: ReceiverItem[]
+  status: ReceiverStatus[]
+  duplicates: string[]
+  blank: number
+  count: number
+  configured: boolean
+  applying: boolean
+  low_usb_memory_mb: number | null
+}
+
+export type FeederItem = {
+  id: string
+  name: string
+  group: string
+  url: string
+  kind: 'container' | 'ultrafeeder' | 'decoder' | 'service'
+  signup: string
+  on: boolean
+  values: Record<string, string>
+  fields: { name: string; label: string; required: boolean; secret: boolean }[]
+  status: { state?: string; detail?: string; sent?: number; skipped?: number }
+}
+export type FeedersView = {
+  station: { name: string; alt_m: number | null; mlat: boolean }
+  feeders: FeederItem[]
+  has_location: boolean
 }
 
 export type StationConfig = {
@@ -42,6 +87,33 @@ export type StationConfig = {
   aprs_freq_mhz?: number
   aprs_gain?: number
   sonde_gain?: number
+  stdc_freq_mhz?: number
+  aero_freq_mhz?: number
+  aero_rate?: number
+  goes_freq_mhz?: number
+  gk2a_freq_mhz?: number
+  elektro_freq_mhz?: number
+  iridium_freq_mhz?: number
+  satcom_gain?: number
+  satcom_bias?: boolean
+  goes_keep_h?: number
+  goes_max_gb?: number
+  dapnet_freq_mhz?: number
+  dapnet_gain?: number
+  two_tone_freq_mhz?: number
+  two_tone_gain?: number
+  two_tone_record?: boolean
+  two_tone_pairs?: TwoTonePair[]
+  beacon406_freq_mhz?: number
+  beacon406_gain?: number
+  wefax_freq_mhz?: number
+  wefax_gain?: number
+  wefax_source?: string
+  wefax_sideband?: string
+  wefax_lpm?: number
+  wefax_ioc?: number
+  remoteid_enabled?: boolean
+  remoteid_ble?: boolean
   sonde_min_mhz?: number
   sonde_max_mhz?: number
   sonde_auto?: boolean
@@ -105,6 +177,9 @@ export type RetentionConfig = {
   aprs?: number | null
   ism?: number | null
   sonde?: number | null
+  stdc?: number | null
+  orbcomm?: number | null
+  iridium?: number | null
   alerts?: number | null
   health?: number | null
   sat_empty?: number | null
@@ -276,7 +351,7 @@ export function logQuery(f: LogFilter | DatalinkFilter | Record<string, string |
 export type DatalinkMsg = {
   id: number
   ts: number
-  source: 'acars' | 'vdl2'
+  source: 'acars' | 'vdl2' | 'aero' | 'iridium'
   kind: string
   freq_mhz: number | null
   level: number | null
@@ -310,7 +385,23 @@ export type DatalinkStats = {
 
 export type DatalinkFilter = { after_id?: number; source?: string; q?: string; control?: boolean; limit?: number }
 
-export type ObsSource = 'ais' | 'ism' | 'aprs' | 'sonde'
+export type ObsSource = 'ais' | 'ism' | 'aprs' | 'sonde' | 'stdc' | 'orbcomm' | 'iridium' | 'dapnet' | 'twotone' | 'beacon406' | 'remoteid'
+
+export type TwoTonePair = { a: number; b: number; label: string }
+
+export type SondeRecovery = { key: string; lat: number | null; lon: number | null; alt: number | null; last_ts: number; pred_lat: number | null; pred_lon: number | null; pred_seconds: number | null }
+
+export type SatcomMode = 'stdc' | 'aero' | 'orbcomm' | 'goes' | 'iridium' | 'gk2a' | 'elektro'
+export type SatcomView = {
+  live: Partial<Record<SatcomMode, { frames: number; kept: number; dropped: number; last_frame: number; snr: number | null }>>
+  log: Record<SatcomMode, string[]>
+  iridium_ready: boolean
+  goes_keep_h: number
+  goes_max_gb: number
+}
+export type GoesFile = { path: string; name: string; group: string; ts: number }
+export type GoesView = { images: GoesFile[]; total: number; bytes: number; bulletins: Omit<GoesFile, 'group'>[] }
+export type WefaxView = { images: { path: string; name: string; ts: number }[]; total: number }
 
 export type ObsObject = {
   source: ObsSource
@@ -818,6 +909,15 @@ export const api = {
   overview: () => j<{log: LogStats; recent: Sighting[]; events: StationEvent[]; dec: Record<ObsSource, ObsStats>; dl: DatalinkStats}>('/api/overview'),
   rangeTotals: () => j<Pick<RangeSummary, 'max_km' | 'sectors_hit'>>('/api/range/summary'),
   status: () => j<StationStatus>('/api/status'),
+  receivers: () => j<ReceiversView>('/api/receivers'),
+  receiversSave: (items: ReceiverIn[]) =>
+    j<ReceiversView & { ok: boolean; error?: string }>('/api/receivers', { method: 'PUT', body: JSON.stringify({ items }) }),
+  receiverRestart: (serial: string) =>
+    j<{ ok: boolean }>(`/api/receivers/${encodeURIComponent(serial)}/restart`, { method: 'POST' }),
+  feeders: () => j<FeedersView>('/api/feeders'),
+  feedersSave: (body: { station: FeedersView['station']; items: Record<string, Record<string, string | boolean>> }) =>
+    j<FeedersView & { ok: boolean; error?: string }>('/api/feeders', { method: 'PUT', body: JSON.stringify(body) }),
+  feederRestart: (id: string) => j<{ ok: boolean }>(`/api/feeders/${id}/restart`, { method: 'POST' }),
   setMode: (body: {
     scan_started_at?: number
     mode: string
@@ -826,8 +926,10 @@ export const api = {
     freqs?: number[]
     sat?: string
     duration?: number
+    rate?: number
+    bias?: boolean
   }) =>
-    j<{ ok: boolean; status: StationStatus; error?: string }>('/api/mode', {
+    j<{ ok: boolean; status: StationStatus; error?: string; receiver?: string }>('/api/mode', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -870,6 +972,19 @@ export const api = {
   ),
   obsMessages: (src: ObsSource, f: { after_id?: number; key?: string; q?: string; limit?: number }) =>
     j<ObsMessage[]>(`/api/obs/${src}/messages${logQuery(f)}`),
+  backupUrl: () => '/api/backup',
+  restore: (fd: FormData) => fetch('/api/restore', { method: 'POST', body: fd }).then(async (r) => {
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText)
+    return r.json() as Promise<{ restored: string[]; skipped: string | null }>
+  }),
+  sondeRecovery: () => j<SondeRecovery[]>('/api/sonde/recovery'),
+  satcom: () => j<SatcomView>('/api/satcom'),
+  wefax: () => j<WefaxView>('/api/wefax'),
+  wefaxThumb: (rel: string, w = 480) => `/api/wefax/thumb/${rel.split('/').map(encodeURIComponent).join('/')}?w=${w}`,
+  wefaxFile: (rel: string) => `/api/wefax/file/${rel.split('/').map(encodeURIComponent).join('/')}`,
+  goes: (service = 'goes') => j<GoesView>(`/api/goes?service=${service}`),
+  goesThumb: (rel: string, w = 480, service = 'goes') => `/api/goes/thumb/${rel.split('/').map(encodeURIComponent).join('/')}?w=${w}&service=${service}`,
+  goesFile: (rel: string, service = 'goes') => `/api/goes/file/${rel.split('/').map(encodeURIComponent).join('/')}?service=${service}`,
   obsStats: (src: ObsSource) => j<ObsStats>(`/api/obs/${src}/stats`),
   rds: () => j<{ rds: Rds; log: string[] }>('/api/rds'),
   satPasses: (refresh = false, hours = 48) =>
@@ -1017,7 +1132,7 @@ export type Aircraft = {
 
 export type TrailPt = { ts: number; lat: number; lon: number; alt?: number | null }
 
-export function audioWsUrl(): string {
+export function audioWsUrl(rx = ''): string {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${proto}://${location.host}/api/ws/audio`
+  return `${proto}://${location.host}/api/ws/audio${rx ? `?rx=${encodeURIComponent(rx)}` : ''}`
 }

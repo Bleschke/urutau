@@ -34,11 +34,18 @@ import { fmtDate, fmtNum, LANGS, markApi, t, tApi, tn, useLang } from './i18n'
 import type { Lang } from './i18n'
 import { Login } from './Login'
 import { useAuth } from './useAuth'
+import { isOn, rxLabel } from './receivers'
 
 const Graphs = lazy(() => import('./Graphs').then(m => ({ default: m.Graphs })))
 const FlightLog = lazy(() => import('./FlightLog').then(m => ({ default: m.FlightLog })))
 const Datalink = lazy(() => import('./Datalink').then(m => ({ default: m.Datalink })))
 const Ships = lazy(() => import('./Ships').then(m => ({ default: m.Ships })))
+const Satcom = lazy(() => import('./Satcom').then(m => ({ default: m.Satcom })))
+const Dapnet = lazy(() => import('./Dapnet').then(m => ({ default: m.Dapnet })))
+const TwoTone = lazy(() => import('./TwoTone').then(m => ({ default: m.TwoTone })))
+const Beacon406 = lazy(() => import('./Beacon406').then(m => ({ default: m.Beacon406 })))
+const Wefax = lazy(() => import('./Wefax').then(m => ({ default: m.Wefax })))
+const RemoteID = lazy(() => import('./RemoteID').then(m => ({ default: m.RemoteID })))
 const Aprs = lazy(() => import('./Aprs').then(m => ({ default: m.Aprs })))
 const Sondes = lazy(() => import('./Sondes').then(m => ({ default: m.Sondes })))
 const Ism = lazy(() => import('./Ism').then(m => ({ default: m.Ism })))
@@ -51,6 +58,8 @@ const SpectrumWaterfall = lazy(() => import('./SpectrumWaterfall').then(m => ({ 
 const AudioScope = lazy(() => import('./AudioScope').then(m => ({ default: m.AudioScope })))
 const Experiments = lazy(() => import('./Experiments').then(m => ({ default: m.Experiments })))
 const Replay = lazy(() => import('./Replay').then(m => ({ default: m.Replay })))
+const Receivers = lazy(() => import('./Receivers').then(m => ({ default: m.Receivers })))
+const Feeders = lazy(() => import('./Feeders').then(m => ({ default: m.Feeders })))
 const Tower = lazy(() => import('./Tower').then(m => ({ default: m.Tower })))
 
 const PRESETS_FM = [90.3, 94.1, 98.1, 99.3, 101.3, 103.3, 105.1]
@@ -67,6 +76,8 @@ const TABS: { id: string; label: string }[] = [
   { id: 'registro', label: markApi('Registro') },
   { id: 'agenda', label: markApi('Agenda') },
   { id: 'alcance', label: markApi('Alcance') },
+  { id: 'receptores', label: markApi('Receptores') },
+  { id: 'feeders', label: markApi('Feeders') },
   { id: 'saude', label: markApi('Saúde') },
   { id: 'graficos', label: markApi('Gráficos') },
   { id: 'experimentos', label: markApi('Experimentos') },
@@ -80,6 +91,12 @@ const DECOD: { id: string; label: string; modes: string[] }[] = [
   { id: 'ism', label: markApi('Sensores 433'), modes: ['ism'] },
   { id: 'satelites', label: markApi('Satélites'), modes: ['sat'] },
   { id: 'sstv', label: markApi('SSTV (ISS)'), modes: ['sstv'] },
+  { id: 'satcom', label: 'Satcom', modes: ['stdc', 'aero', 'orbcomm', 'goes', 'iridium'] },
+  { id: 'dapnet', label: 'DAPNET', modes: ['dapnet'] },
+  { id: 'twotone', label: markApi('Two-tone'), modes: ['twotone'] },
+  { id: 'beacon406', label: markApi('Balizas 406'), modes: ['beacon406'] },
+  { id: 'wefax', label: 'WEFAX', modes: ['wefax'] },
+  { id: 'remoteid', label: markApi('Drones'), modes: ['remoteid'] },
 ]
 const DECOD_MODES = DECOD.flatMap((d) => d.modes)
 const tabFromHash = () => {
@@ -102,6 +119,15 @@ const MODE_NAME: Record<string, string> = {
   sonde: markApi('Radiossondas'),
   sat: markApi('Satélite Meteor'),
   sstv: markApi('SSTV da ISS'),
+  stdc: 'Inmarsat-C',
+  aero: 'Inmarsat Aero',
+  orbcomm: 'Orbcomm',
+  goes: 'GOES HRIT',
+  iridium: 'Iridium',
+  dapnet: markApi('DAPNET · paging'),
+  twotone: markApi('Two-tone · despacho'),
+  beacon406: markApi('Balizas 406'),
+  wefax: markApi('WEFAX · radiofax'),
   idle: markApi('Dongle livre'),
 }
 
@@ -168,7 +194,6 @@ export default function App() {
   const [healthCritical, setHealthCritical] = useState(false)
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [recMaxGb, setRecMaxGb] = useState(2)
-  const [dongleSerials, setDongleSerials] = useState<string[]>([])
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   /** a config só preenche o formulário na 1ª carga (antes sobrescrevia o que o usuário digitava a cada 2,5 s) */
   const cfgLoaded = useRef(false)
@@ -256,14 +281,6 @@ export default function App() {
     return () => window.removeEventListener('offline', goOffline)
   }, [])
 
-  useEffect(() => {
-    if (tab !== 'config') return
-    api
-      .diagnostics()
-      .then((d) => setDongleSerials(d.dongles.map((x) => x.serial).filter(Boolean)))
-      .catch(() => {})
-  }, [tab])
-
   const goto = useCallback((target: string) => {
     // "decod" abre a última subaba usada
     const t = target === 'decod' ? lastDecod : target
@@ -346,7 +363,7 @@ export default function App() {
     freq?: number,
     gain?: number,
     freqs?: number[],
-    extra?: { sat?: string; duration?: number },
+    extra?: { sat?: string; duration?: number; rate?: number; bias?: boolean },
   ) => {
     if (!canControl) return
     setBusy(true)
@@ -359,7 +376,7 @@ export default function App() {
       if (!r.ok) flash(r.error ? tApi(r.error) : t('falha'))
       else flash(t('Modo: {m}', { m: MODE_NAME[mode] ? t(MODE_NAME[mode]) : mode }))
       // já abre o monitor visual — não depende de saída de som
-      if (r.ok && (mode === 'fm' || mode === 'airband')) audio.start()
+      if (r.ok && (mode === 'fm' || mode === 'airband')) audio.start(r.receiver ?? '')
     } catch (e) {
       flash(String(e))
     } finally {
@@ -381,7 +398,7 @@ export default function App() {
       if (r.ok) {
         if (mode==='fm') setFmFreq(freq)
         else setAirFreq(freq)
-        await startAudio()
+        await startAudio('')
       }
     } catch (e) { setScan(null); flash(String(e)) }
     finally { setBusy(false) }
@@ -513,6 +530,7 @@ export default function App() {
     return `${location.protocol}//${location.hostname}:8089`
   })()
   const freqNow = status?.params?.freq_mhz as number | undefined
+  const heard = audio.rx ? status?.receivers?.find((x) => x.serial === audio.rx) : undefined
   const mode = status?.mode || ''
   const holding = Boolean(mode && mode !== 'idle' && (mode !== 'adsb' || status?.ultrafeeder?.running))
   const nChan = Array.isArray(status?.params?.freqs) ? (status.params.freqs as number[]).length : 0
@@ -626,10 +644,10 @@ export default function App() {
                 </span>
               ) : null}
               {tb.id === 'radio' && audio.playing ? <span className="tab-badge live" title={t('Monitor de áudio conectado')} /> : null}
-              {tb.id === 'decod' && DECOD_MODES.includes(status?.mode || '') ? (
+              {tb.id === 'decod' && isOn(status, ...DECOD_MODES) ? (
                 <span className="tab-badge live" title={t('Decodificador rodando')} />
               ) : null}
-              {tb.id === 'navios' && status?.mode === 'ais' ? <span className="tab-badge live" title={t('Recebendo AIS')} /> : null}
+              {tb.id === 'navios' && isOn(status, 'ais') ? <span className="tab-badge live" title={t('Recebendo AIS')} /> : null}
               {tb.id === 'saude' && healthCritical ? (
                 <span className="tab-badge emerg" title={t('Aviso crítico')}>
                   <Icon name="alert" size={12} />
@@ -895,6 +913,12 @@ export default function App() {
             {scan == null ? t('Varrer canais')+' · 10 s' : t('Parar')}
           </button>
         </div>}
+        {heard && (
+          <p className="hint rx-heard">
+            {t('Ouvindo o receptor {r}.', { r: rxLabel(heard) })}{' '}
+            <button type="button" className="linklike" onClick={() => audio.start('')}>{t('Voltar ao principal')}</button>
+          </p>
+        )}
         <section id="radio" className="panel radio-controls">
           <div>
             <div className="panel-head">
@@ -953,7 +977,7 @@ export default function App() {
           </p>
         </section>
         {tab === 'radio' && <Suspense fallback={<progress />}>
-        <AudioScope audio={audio} mode={status?.mode} freqMhz={freqNow} flash={flash} />
+        <AudioScope audio={audio} mode={heard ? heard.mode : status?.mode} freqMhz={heard ? (heard.params.freq_mhz as number) : freqNow} flash={flash} />
         </Suspense>}
         <RdsCard active={status?.mode === 'fm'} visible={foreground && tab === 'radio'} />
         <section className="panel sched-recs">
@@ -1150,7 +1174,7 @@ export default function App() {
               }}
             >
               {t(d.label)}
-              {d.modes.includes(status?.mode || '') ? <span className="tab-badge live" title={t('Rodando')} /> : null}
+              {isOn(status, ...d.modes) ? <span className="tab-badge live" title={t('Rodando')} /> : null}
             </a>
           ))}
         </nav>
@@ -1208,9 +1232,48 @@ export default function App() {
           busy={busy}
           visible={foreground && tab === 'sstv'}
           run={(mode, o) => runMode(mode, o.freq, o.gain, undefined, { sat: o.sat, duration: o.duration })}
-          listen={() => audio.start()}
+          listen={() => audio.start(status?.receivers?.find((x) => x.role === 'sat')?.serial ?? '')}
           listening={audio.playing}
           flash={flash}
+        />
+        </Suspense>}
+      </div>
+
+      <div className="tab-body tab-dec" hidden={tab !== 'dapnet'}>
+        {visited.has('dapnet') && <Suspense fallback={<progress />}>
+        <Dapnet status={status} busy={busy} visible={foreground && tab === 'dapnet'} run={(mode, o) => runMode(mode, o.freq, o.gain)} />
+        </Suspense>}
+      </div>
+      <div className="tab-body tab-dec" hidden={tab !== 'twotone'}>
+        {visited.has('twotone') && <Suspense fallback={<progress />}>
+        <TwoTone status={status} busy={busy} visible={foreground && tab === 'twotone'} flash={flash} run={(mode, o) => runMode(mode, o.freq, o.gain)} />
+        </Suspense>}
+      </div>
+      <div className="tab-body tab-dec" hidden={tab !== 'beacon406'}>
+        {visited.has('beacon406') && <Suspense fallback={<progress />}>
+        <Beacon406 status={status} busy={busy} visible={foreground && tab === 'beacon406'} center={center} run={(mode, o) => runMode(mode, o.freq, o.gain)} />
+        </Suspense>}
+      </div>
+      <div className="tab-body tab-dec" hidden={tab !== 'wefax'}>
+        {visited.has('wefax') && <Suspense fallback={<progress />}>
+        <Wefax status={status} busy={busy} visible={foreground && tab === 'wefax'} flash={flash} run={(mode, o) => runMode(mode, o.freq, o.gain)} />
+        </Suspense>}
+      </div>
+      <div className="tab-body tab-dec" hidden={tab !== 'remoteid'}>
+        {visited.has('remoteid') && <Suspense fallback={<progress />}>
+        <RemoteID status={status} visible={foreground && tab === 'remoteid'} center={center} flash={flash} />
+        </Suspense>}
+      </div>
+      <div className="tab-body tab-dec" hidden={tab !== 'satcom'}>
+        {visited.has('satcom') && <Suspense fallback={<progress />}>
+        <Satcom
+          status={status}
+          busy={busy}
+          visible={foreground && tab === 'satcom'}
+          center={center}
+          run={(mode, o) => runMode(mode, o.freq, o.gain, undefined, { rate: o.rate, bias: o.bias })}
+          flash={flash}
+          goto={goto}
         />
         </Suspense>}
       </div>
@@ -1233,6 +1296,28 @@ export default function App() {
       <div className="tab-body" hidden={tab !== 'agenda'}>
         {visited.has('agenda') && <Suspense fallback={<progress />}>
         <Schedule visible={foreground && tab === 'agenda'} flash={flash} />
+        </Suspense>}
+      </div>
+
+      <div className="tab-body" hidden={tab !== 'receptores'}>
+        {visited.has('receptores') && <Suspense fallback={<progress />}>
+        <Receivers
+          visible={foreground && tab === 'receptores'}
+          canControl={canControl}
+          config={config}
+          flash={flash}
+          onSaved={refresh}
+          listen={(serial) => {
+            audio.setSoundOn(true).then(() => audio.start(serial))
+            goto('radio')
+          }}
+        />
+        </Suspense>}
+      </div>
+
+      <div className="tab-body" hidden={tab !== 'feeders'}>
+        {visited.has('feeders') && <Suspense fallback={<progress />}>
+        <Feeders visible={foreground && tab === 'feeders'} canControl={canControl} flash={flash} goto={goto} />
         </Suspense>}
       </div>
 
@@ -1454,55 +1539,9 @@ export default function App() {
                 onChange={(e) => setConfig((c) => (c ? { ...c, tar1090_public: e.target.value } : c))}
               />
             </label>
-            {(status?.dual || (config?.adsb_serial && config?.sdr_serial) || dongleSerials.length >= 2) && (
-              <>
-                <label className="config-wide">
-                  {t('Serial do dongle ADS-B')}
-                  <select
-                    value={config?.adsb_serial || status?.adsb_serial || ''}
-                    onChange={(e) => setConfig((c) => (c ? { ...c, adsb_serial: e.target.value } : c))}
-                  >
-                    <option value="">{t('usar .env / padrão')}</option>
-                    {dongleSerials.map((s) => (
-                      <option key={`a-${s}`} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                    {(config?.adsb_serial || status?.adsb_serial) &&
-                    !dongleSerials.includes(config?.adsb_serial || status?.adsb_serial || '') ? (
-                      <option value={config?.adsb_serial || status?.adsb_serial || ''}>
-                        {config?.adsb_serial || status?.adsb_serial}
-                      </option>
-                    ) : null}
-                  </select>
-                </label>
-                <label className="config-wide">
-                  {t('Serial do dongle de decodificadores')}
-                  <select
-                    value={config?.sdr_serial || status?.sdr_serial || ''}
-                    onChange={(e) => setConfig((c) => (c ? { ...c, sdr_serial: e.target.value } : c))}
-                  >
-                    <option value="">{t('usar .env / padrão')}</option>
-                    {dongleSerials.map((s) => (
-                      <option key={`s-${s}`} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                    {(config?.sdr_serial || status?.sdr_serial) &&
-                    !dongleSerials.includes(config?.sdr_serial || status?.sdr_serial || '') ? (
-                      <option value={config?.sdr_serial || status?.sdr_serial || ''}>
-                        {config?.sdr_serial || status?.sdr_serial}
-                      </option>
-                    ) : null}
-                  </select>
-                </label>
-                <p className="hint config-wide">
-                  {t(
-                    'Dois dongles: o ADS-B fica no ultrafeeder o tempo todo. Mudar o serial do ADS-B também exige o mesmo valor em URUTAU_ADSB_SERIAL no .env e docker compose up -d. Não validado em hardware.',
-                  )}
-                </p>
-              </>
-            )}
+            <p className="hint config-wide">
+              <a href="#receptores">{t('Tem mais de um SDR? Dê uma função a cada um na aba Receptores.')}</a>
+            </p>
             <p className="hint">
               {t('Padrões salvos junto: FM {a} MHz / {b} dB · Airband {c} MHz / {d} dB · Espectro {e}–{f} MHz', {
                 a: fmtNum(fmFreq, 1),

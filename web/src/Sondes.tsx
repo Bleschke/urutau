@@ -1,4 +1,5 @@
 // Autor: Matheus C. Pestana
+import { isOn } from './receivers'
 import { DeviceHistory } from './DeviceHistory'
 import { useEffect, useState } from 'react'
 import { api } from './api'
@@ -48,7 +49,7 @@ const LABELS: Record<string, string> = {
 
 export function Sondes({ status, busy, visible, center, run, flash, goto }: Props) {
   const { canControl } = useAuth()
-  const running = status?.mode === 'sonde'
+  const running = isOn(status, 'sonde')
   const { objects, stats } = useObs('sonde', { visible, running, sinceH: 24 * 7 })
   const [gain, setGain] = useState(40)
   const [auto, setAuto] = useState(false)
@@ -94,6 +95,17 @@ export function Sondes({ status, busy, visible, center, run, flash, goto }: Prop
       shape: 'balloon',
       stale: now - o.last_ts > 3600,
     }))
+  // ponto de pouso previsto das sondas que estão descendo
+  const landings: MapItem[] = objects
+    .filter((o) => o.data.descending && num(o.data.pred_lat) != null && num(o.data.pred_lon) != null)
+    .map((o) => ({
+      key: `${o.key}-land`,
+      lat: num(o.data.pred_lat)!,
+      lon: num(o.data.pred_lon)!,
+      label: t('pouso ~{k}', { k: o.key }),
+      color: '#f59e0b',
+      shape: 'diamond' as const,
+    }))
   const selObj = objects.find((o) => o.key === sel) || null
   const webUrl = `${location.protocol}//${location.hostname}:5000`
 
@@ -101,7 +113,7 @@ export function Sondes({ status, busy, visible, center, run, flash, goto }: Prop
     <>
       <DecoderPanel
         title={t('Radiossondas')}
-        desc={t('Balões meteorológicos em 400–406 MHz. As estações meteorológicas lançam por volta de 00Z e 12Z. Roda o radiosonde_auto_rx num container próprio; o envio público ao SondeHub fica desligado.')}
+        desc={t('Balões meteorológicos em 400–406 MHz. As estações meteorológicas lançam por volta de 00Z e 12Z. Roda o radiosonde_auto_rx num container próprio; o envio ao SondeHub é opcional, na aba Feeders.')}
         mode="sonde"
         status={status}
         busy={busy}
@@ -163,7 +175,7 @@ export function Sondes({ status, busy, visible, center, run, flash, goto }: Prop
       <section className="panel">
         <div className="adsb-layout">
           <div className="map-wrap">
-            <ObjectMap center={center} items={items} selected={sel} onSelect={setSel} track={track} visible={visible} zoom={9} fitOnce />
+            <ObjectMap center={center} items={[...items, ...landings]} selected={sel} onSelect={setSel} track={track} visible={visible} zoom={9} fitOnce />
           </div>
           <div className="adsb-side">
             {selObj && (
@@ -186,6 +198,13 @@ export function Sondes({ status, busy, visible, center, run, flash, goto }: Prop
                   </a>
                   {track.length > 1 ? <span className="muted"> · {t('trilha com {n} pontos', { n: track.length })}</span> : null}
                 </p>
+                {selObj.data.descending && num(selObj.data.pred_lat) != null ? (
+                  <p className="dec-live">
+                    {t('Pouso previsto perto de {lat}, {lon}', { lat: fmtNum(num(selObj.data.pred_lat)!, 4), lon: fmtNum(num(selObj.data.pred_lon)!, 4) })}
+                    {num(selObj.data.pred_seconds) != null ? ` · ${t('em ~{m} min', { m: Math.round(num(selObj.data.pred_seconds)! / 60) })}` : ''}
+                    {selObj.lat != null ? ` · ${fmtNum(distKm(center[0], center[1], num(selObj.data.pred_lat)!, num(selObj.data.pred_lon)!), 1)} km` : ''}
+                  </p>
+                ) : null}
                 <DeviceHistory key={selObj.key} device={selObj} visible={visible} />
                 <Fields data={selObj.data} labels={Object.fromEntries(Object.entries(LABELS).map(([k, v]) => [k, t(v)]))} skip={['latitude', 'longitude']} />
               </aside>

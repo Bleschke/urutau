@@ -203,6 +203,18 @@ export function BandDial({ status, spectrum, onPick, readout }: Props) {
               </g>
             )
           })}
+          {(status?.receivers ?? [])
+            .filter((r) => r.role !== 'main' && r.role !== 'adsb' && r.state === 'running')
+            .map((r) => {
+              const f = tuned({ ...status!, mode: r.mode, params: r.params }).f
+              const xx = f != null ? x(f) : null
+              return xx == null ? null : (
+                <g key={r.serial} className="needle secondary" style={{ transform: `translateX(${xx}px)` }}>
+                  <line x1={0} x2={0} y1={Y.rail - 10} y2={Y.rail + 14} />
+                  <title>{`${r.name || r.serial} · ${r.mode.toUpperCase()}`}</title>
+                </g>
+              )
+            })}
           {status?.dual && x(1090) != null ? (
             <g className="needle secondary" style={{ transform: `translateX(${x(1090)}px)` }}>
               <line x1={0} x2={0} y1={Y.rail - 10} y2={Y.rail + 14} />
