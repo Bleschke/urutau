@@ -242,7 +242,7 @@ async def start_capture(freq: float | None, gain: float | None, extra: dict[str,
         _monitor_task.cancel()
     await sdr.start_sstv(float(freq), g, out, dur, handle_event,
                          {"sat": name, "dir": out.name, "event_id": extra.get("event_id")},
-                         after_ok=_after_natural_end)
+                         after_ok=_after_natural_end, rt=sdr.capture_rt())
     _monitor_task = asyncio.create_task(_monitor())
     return ""
 
@@ -251,7 +251,7 @@ async def _after_natural_end() -> None:
     """Fim do áudio: fecha a captura e, se ela foi manual, devolve o dongle ao último modo escolhido."""
     from . import modes, schedule  # import tardio: os dois chegam aqui
     await finalize_capture()
-    if not schedule.job and sdr.state.mode == "idle":
+    if sdr.capture_rt() is sdr.state and not schedule.job and sdr.state.mode == "idle":
         st = modes.remembered()
         await modes.apply(st["mode"], st.get("freq"), st.get("gain"), st.get("freqs"), origin="sstv: fim")
 
@@ -263,7 +263,7 @@ async def _monitor() -> None:
             await asyncio.sleep(2)
             if not live or live.get("finalized"):
                 return
-            if sdr.state.mode != "sstv":
+            if sdr.capture_rt().mode != "sstv":
                 await asyncio.sleep(1)  # dá tempo de o fim natural chegar primeiro
                 if not live.get("finalized"):
                     await finalize_capture(interrupted=not live.get("decoder_done"))

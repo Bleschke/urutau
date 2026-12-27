@@ -23,6 +23,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from . import rtl_index
+
 WAIT_S = 5.0  # espera antes de mexer, e entre tentativas
 RETRIES = 2  # tentativas extras depois da primeira
 SETTLE_S = 2.0  # tempo para o dongle reenumerar depois do reset
@@ -80,6 +82,19 @@ def find_dongles(sys_root: str | Path = "/sys") -> list[dict[str, Any]]:
     return out
 
 
+USBFS_MB = 128  # folga para 8 dongles; a memória só é ocupada quando usada
+
+
+def low_usb_memory(dongles: int, path: str = "/sys/module/usbcore/parameters/usbfs_memory_mb") -> int | None:
+    """Limite atual (MB) se for pouco para tantos dongles; None se basta ou se não dá para saber.
+    O kernel reserva 16 MB para o USB inteiro, e o librtlsdr pede perto de 4 MB por dongle. 0 = sem limite."""
+    try:
+        limit = int(open(path).read())
+    except (OSError, ValueError):
+        return None
+    return limit if 0 < limit < dongles * 4 + 4 else None
+
+
 def reset_node(bus: int, dev: int, dev_root: str | Path = "/dev/bus/usb") -> None:
     """Reset de porta do dispositivo: ele some e reaparece no barramento (processos com o USB aberto perdem o handle)."""
     fd = os.open(Path(dev_root) / f"{bus:03d}" / f"{dev:03d}", os.O_WRONLY)
@@ -91,7 +106,9 @@ def reset_node(bus: int, dev: int, dev_root: str | Path = "/dev/bus/usb") -> Non
 
 async def probe_open(serial: str) -> bool:
     """Abre o rádio de verdade (rtl_eeprom só lê e sai). Só vale com o dongle livre."""
-    argv = ["rtl_eeprom", "-d", serial or "0"]
+    # o rtl_eeprom só aceita índice (atoi): "00000002" viraria o terceiro dongle
+    idx = await asyncio.to_thread(rtl_index.index_of, serial) if serial else 0
+    argv = ["rtl_eeprom", "-d", serial if idx is None else str(idx)]
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, stdin=asyncio.subprocess.DEVNULL)

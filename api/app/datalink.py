@@ -59,7 +59,8 @@ _lock = threading.Lock()
 _conn: sqlite3.Connection | None = None
 
 # estado da sessão atual (some ao trocar de modo)
-live: dict[str, Any] = {"source": None, "started": 0.0, "count": 0, "bad": 0, "last_ts": 0.0}
+# uma sessão por decodificador: com dois receptores, ACARS e VDL2 rodam ao mesmo tempo
+sessions: dict[str, dict[str, Any]] = {}
 decoder_log: deque[str] = deque(maxlen=30)
 
 
@@ -90,9 +91,24 @@ def close() -> None:
             _conn = None
 
 
-def reset_live(source: str | None) -> None:
-    live.update(source=source, started=time.time() if source else 0.0, count=0, bad=0, last_ts=0.0)
-    decoder_log.clear()
+def reset_live(source: str) -> None:
+    if not sessions:  # com o outro decodificador rodando, a saída dele continua visível
+        decoder_log.clear()
+    sessions[source] = {"started": time.time(), "count": 0, "bad": 0, "last_ts": 0.0}
+
+
+def end_live(source: str) -> None:
+    sessions.pop(source, None)
+
+
+def session() -> dict[str, Any]:
+    """Sessão atual para o painel. Com ACARS e VDL2 juntos, `source` é "acars+vdl2" e as contagens somam."""
+    if not sessions:
+        return {"source": None, "started": 0.0, "count": 0, "bad": 0, "last_ts": 0.0}
+    v = list(sessions.values())
+    return {"source": "+".join(sorted(sessions)), "started": min(x["started"] for x in v),
+            "count": sum(x["count"] for x in v), "bad": sum(x["bad"] for x in v),
+            "last_ts": max(x["last_ts"] for x in v)}
 
 
 def check_freqs(source: str, freqs: list[float]) -> str:
@@ -205,6 +221,35 @@ def parse_vdl2(o: dict[str, Any]) -> dict[str, Any]:
                    "msgno": None, "text": text}
 
 
+def parse_aero(o: dict[str, Any]) -> dict[str, Any]:
+    """ACARS pelo Inmarsat Aero (SatDump). O canal P é sempre solo → aeronave; o AES ID é o endereço ICAO."""
+    aes = (o.get("signal_unit") or {}).get("aes_id")
+    text = o.get("message")
+    return {
+        "ts": _num(o.get("timestamp")) or time.time(), "source": "aero", "kind": _app_kind(o.get("libacars")) or "acars",
+        "freq_mhz": None, "level": None, "noise": None, "uplink": 1,
+        "hex": f"{aes:06x}" if isinstance(aes, int) and 0 < aes < 1 << 24 else None,
+        "reg": _clean(o.get("plane_reg")), "flight": None,
+        "label": o.get("label") if isinstance(o.get("label"), str) else None,
+        "block": None, "msgno": None, "text": text if isinstance(text, str) and text.strip() else None,
+    }
+
+
+def parse_iridium(o: dict[str, Any]) -> dict[str, Any]:
+    a = o.get("acars") or {}
+    t = o.get("t") or {}
+    blk = _clean(a.get("blk_id"))
+    freq = _num(o.get("freq"))
+    return {
+        "ts": _num(t.get("sec")) or time.time(), "source": "iridium", "kind": _app_kind(o.get("libacars")) or "acars",
+        "freq_mhz": round(freq / 1e6, 4) if freq else None, "level": _num(o.get("sig_level")), "noise": None,
+        "uplink": None if blk is None else int(not blk.isdigit()), "hex": None, "reg": _clean(a.get("reg")),
+        "flight": _clean(a.get("flight")), "label": a.get("label") if isinstance(a.get("label"), str) else None,
+        "block": blk, "msgno": _clean(a.get("msg_num")),
+        "text": a.get("msg_text") if isinstance(a.get("msg_text"), str) else None,
+    }
+
+
 def ingest_line(source: str, line: str) -> dict[str, Any] | None:
     line = line.strip()
     if not line.startswith("{"):
@@ -213,9 +258,10 @@ def ingest_line(source: str, line: str) -> dict[str, Any] | None:
         return None
     try:
         obj = json.loads(line)
-        msg = parse_vdl2(obj) if source == "vdl2" else parse_acarsdec(obj)
+        msg = {"vdl2": parse_vdl2, "aero": parse_aero, "iridium": parse_iridium}.get(source, parse_acarsdec)(obj)
     except Exception:
-        live["bad"] += 1
+        if source in sessions:
+            sessions[source]["bad"] += 1
         return None
     with _lock:
         db = _db()
@@ -227,8 +273,9 @@ def ingest_line(source: str, line: str) -> dict[str, Any] | None:
              msg["msgno"], msg["text"], line),
         )
         db.commit()
-    live["count"] += 1
-    live["last_ts"] = msg["ts"]
+    if source in sessions:
+        sessions[source]["count"] += 1
+        sessions[source]["last_ts"] = msg["ts"]
     return msg | {"id": cur.lastrowid}
 
 
@@ -236,7 +283,7 @@ def query(after_id: int = 0, source: str | None = None, q: str | None = None,
           control: bool = True, limit: int = 200) -> list[dict[str, Any]]:
     """Mais novas primeiro. `after_id` traz só o que chegou depois (poll incremental)."""
     where, args = ["id > ?"], [after_id]
-    if source in ("acars", "vdl2"):
+    if source in ("acars", "vdl2", "aero", "iridium"):
         where.append("source = ?")
         args.append(source)
     if not control:  # esconde quadros de controle do VDL2 e ACARS vazios
@@ -268,7 +315,8 @@ def stats() -> dict[str, Any]:
         db = _db()
         tot = db.execute(
             "SELECT COUNT(*) n, MIN(ts) since,"
-            " SUM(source='acars') acars, SUM(source='vdl2') vdl2,"
+            " SUM(source='acars') acars, SUM(source='vdl2') vdl2, SUM(source='aero') aero,"
+            " SUM(source='iridium') iridium,"
             " SUM(ts > ?) last1h, SUM(ts > ?) last24h FROM messages",
             (now - 3600, now - 86400),
         ).fetchone()
@@ -277,11 +325,11 @@ def stats() -> dict[str, Any]:
             " WHERE ts > ? AND COALESCE(reg, hex, flight) IS NOT NULL",
             (now - 86400,),
         ).fetchone()[0]
-        session = live["started"] or now
+        sess = session()
         freqs = db.execute(
             "SELECT freq_mhz, COUNT(*) n, AVG(level) level, MAX(ts) last FROM messages"
-            " WHERE ts >= ? AND source = ? GROUP BY freq_mhz ORDER BY freq_mhz",
-            (session, live["source"] or ""),
+            " WHERE ts >= ? AND instr(?, source) > 0 GROUP BY freq_mhz ORDER BY freq_mhz",
+            (sess["started"] or now, sess["source"] or ""),
         ).fetchall()
         labels = db.execute(
             "SELECT label, COUNT(*) n FROM messages WHERE ts > ? AND label IS NOT NULL"
@@ -293,10 +341,12 @@ def stats() -> dict[str, Any]:
         "since": tot["since"],
         "acars": tot["acars"] or 0,
         "vdl2": tot["vdl2"] or 0,
+        "aero": tot["aero"] or 0,
+        "iridium": tot["iridium"] or 0,
         "last1h": tot["last1h"] or 0,
         "last24h": tot["last24h"] or 0,
         "aircraft24h": uniq or 0,
-        "session": dict(live),
+        "session": sess,
         "freqs": [dict(r) for r in freqs],
         "labels": [dict(r) for r in labels],
         "log": list(decoder_log),

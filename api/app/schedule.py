@@ -32,6 +32,8 @@ SSTV_PAD_S = 30  # começa antes do AOS: o primeiro quadro pode sair logo que a 
 USER_MODES = ("fm", "airband", "ais", "aprs", "ism", "acars", "vdl2", "sonde")
 
 job: dict[str, Any] = {}  # tarefa automática em curso
+sat_job: dict[str, Any] = {}  # idem, no receptor reservado para satélites (só com vários receptores)
+SAT_KINDS = ("sat", "sstv")
 # o usuário trocou de modo no meio: não retoma aquele tipo até o fim da janela/passagem
 suppressed: dict[str, float] = {}
 agenda_log: list[dict[str, Any]] = []
@@ -487,7 +489,9 @@ def _job_from_segment(seg: Segment, prev: str, paused: dict[str, Any] | None = N
     }
 
 
-async def _start_segment(seg: Segment, prev: str, paused: dict[str, Any] | None = None) -> bool:
+async def _start_segment(seg: Segment, prev: str, paused: dict[str, Any] | None = None,
+                         target: dict[str, Any] | None = None) -> bool:
+    target = job if target is None else target
     extra: dict[str, Any] = {}
     freq = seg.params.get("freq")
     freqs = seg.params.get("freqs")
@@ -524,8 +528,8 @@ async def _start_segment(seg: Segment, prev: str, paused: dict[str, Any] | None 
         return False
     j = _job_from_segment(seg, prev, paused)
     j["until"] = until
-    job.clear()
-    job.update(j)
+    target.clear()
+    target.update(j)
     note("início", seg.label)
     if seg.params.get("record") and seg.mode in ("fm", "airband"):
         from . import rec
@@ -642,13 +646,41 @@ async def tick() -> None:
         sstv_passes = []
         decoders.log["sstv"].append(f"agenda: passagens SSTV {e}")
 
+    if sdr.runtime_for("sonde"):
+        cfg["sonde_auto"] = False  # um receptor já procura sondas o tempo todo
     segments = plan(now, cfg, data["entries"], passes, data["skips"], horizon_h=48.0, sstv_passes=sstv_passes)
+    if sdr.runtime_for("sat"):
+        await _tick_sat(now, [s for s in segments if s.kind in SAT_KINDS])
+        segments = [s for s in segments if s.kind not in SAT_KINDS]
+    elif sat_job:
+        sat_job.clear()
+    if not sdr.has_main():
+        job.clear()
+        return
 
     cur = dict(job) if job else None
     if cur is not None:
         cur["actual_mode"] = mode
     action = decide(now, cur, segments)
     await _apply_action(action, mode)
+
+
+async def _tick_sat(now: float, segments: list[Segment]) -> None:
+    """Passagens no receptor de satélites: não disputam nada com o principal. SSTV ainda preempta Meteor."""
+    rt = sdr.capture_rt()
+    cur = dict(sat_job) | {"actual_mode": rt.mode} if sat_job else None
+    action = decide(now, cur, segments)
+    if action.op == "start" and action.segment and rt.mode == "idle" and "rx_sat" not in suppressed:  # captura manual em curso não é interrompida
+        await _start_segment(action.segment, "idle", target=sat_job)
+    elif action.op == "preempt" and action.segment:
+        note("preempt", action.reason)
+        await _start_segment(action.segment, "idle", target=sat_job)
+    elif action.op in ("end", "suppress"):
+        note("fim", action.reason)
+        sat_job.clear()
+        if action.op == "end" and rt.mode in SAT_KINDS:
+            await sdr.stop_proc(rt)
+            rt.mode, rt.params = "idle", {}
 
 
 async def _tick() -> None:
@@ -675,15 +707,17 @@ def timeline(hours: float = 48.0, now: float | None = None,
     cfg = store.load_config()
     data = load_schedule()
     t = now if now is not None else time.time()
+    if sdr.runtime_for("sonde"):
+        cfg["sonde_auto"] = False
     segs = plan(t, cfg, data["entries"], passes or [], data["skips"], horizon_h=hours, sstv_passes=sstv_passes)
     out: list[dict[str, Any]] = []
-    running_id = job.get("seg_id") if job else None
+    running = {j["seg_id"] for j in (job, sat_job) if j.get("seg_id")}
     paused_id = (job.get("paused") or {}).get("seg_id") if job else None
     for s in segs:
         d = s.to_dict()
         if s.state == "skipped":
             pass
-        elif running_id and s.id == running_id:
+        elif s.id in running:
             d["state"] = "running"
         elif paused_id and s.id == paused_id:
             d["state"] = "preempted"
@@ -716,8 +750,9 @@ def on_manual_mode_change(new_mode: str) -> None:
         job.clear()
 
 
-def overlaps(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Pares que disputam o receptor de modos, ordenados pelo mesmo critério de _best."""
+def overlaps(segments: list[dict[str, Any]], sat_apart: bool = False) -> list[dict[str, Any]]:
+    """Pares que disputam o receptor de modos, ordenados pelo mesmo critério de _best.
+    `sat_apart`: satélites têm receptor próprio e só disputam entre si."""
     active = sorted((s for s in segments if s["state"] not in ("skipped", "done")),
                     key=lambda s: s["start"])
     result = []
@@ -726,6 +761,8 @@ def overlaps(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
             b = active[j]
             if b["start"] >= a["end"]:
                 break
+            if sat_apart and (a["kind"] in SAT_KINDS) != (b["kind"] in SAT_KINDS):
+                continue
             first, second = sorted((a, b), key=lambda s: (s["priority"], s["start"], s["id"]))
             result.append({"start": b["start"], "end": min(a["end"], b["end"]),
                            "first": first["label"], "second": second["label"],

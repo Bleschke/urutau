@@ -86,11 +86,48 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "sstv_gain": 40.0,
     "sstv_min_clear_s": 60.0,
     "sstv_manual_events": [],
+    # satélites que ficam no ar (satcom.py). 1537,70 = Inmarsat-C das Américas; bias tee desligado: num SDR com
+    # antena passiva ou em curto, os 4,5 V podem fazer estrago
+    "stdc_freq_mhz": 1537.7,
+    "aero_freq_mhz": 1545.125,
+    "aero_rate": 1200,
+    "goes_freq_mhz": 1694.1,
+    "gk2a_freq_mhz": 1692.14,   # GK-2A LRIT (Coreia, Ásia-Pacífico)
+    "elektro_freq_mhz": 1691.0,  # Elektro-L LRIT (Rússia, Europa/Ásia)
+    "iridium_freq_mhz": 1625.4,  # 2,4 MHz com o canal de ring alert (1626,27) dentro
+    "satcom_gain": 40.0,
+    "satcom_bias": False,
+    "satcom_offsets": {},  # desvio do cristal achado em cada serviço, em Hz
+    # DAPNET: paging de radioamador (dapnet.py). 439,9875 MHz é a frequência mundial da rede
+    "dapnet_freq_mhz": 439.9875,
+    "dapnet_gain": 40.0,
+    # two-tone (Quick Call II): despacho de bombeiros/SAMU. Grava o áudio do despacho só se ligado
+    "two_tone_freq_mhz": 154.265,
+    "two_tone_gain": 40.0,
+    "two_tone_record": False,
+    "two_tone_pairs": [],  # [{a, b, label}] para nomear a corporação de cada par de tons
+    # balizas de emergência 406 MHz (COSPAS-SARSAT). Não é um sistema de SAR
+    "beacon406_freq_mhz": 406.0625,
+    "beacon406_gain": 40.0,
+    # WEFAX / radiofax HF. source: rtlsdr (amostragem direta) ou audio (receptor SSB externo, ex. X6100)
+    "wefax_freq_mhz": 7.880,
+    "wefax_gain": 40.0,
+    "wefax_source": "rtlsdr",
+    "wefax_sideband": "usb",
+    "wefax_lpm": 120,
+    "wefax_ioc": 576,
+    # Drone Remote ID (remoteid.py): não usa dongle. Wi-Fi/BLE, ou um receptor externo mandando por UDP
+    "remoteid_enabled": False,
+    "remoteid_ble": False,
+    "goes_keep_h": 48,
+    "goes_max_gb": 5.0,
     "rec_max_gb": 2.0,  # gravações em /data/rec; apaga as mais antigas ao estourar
     "tiles_max_mb": 512.0,  # cache de blocos de mapa em /data/tiles; descarte do mais antigo
     # dois dongles: vazios = comportamento de um só; o .env (URUTAU_*_SERIAL) é o padrão
     "adsb_serial": "",
     "sdr_serial": "",
+    # um papel por receptor: [{serial, name, mode, freq, freqs, gain}] (receivers.py); vazio = regra acima
+    "receivers": [],
     # alertas só no navegador (ver api/app/alerts.py); sem Telegram/e-mail
     "alerts": {},
     # retenção: None/0 = nunca; ver api/app/retention.py
@@ -104,6 +141,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "aprs": 180,
         "ism": 90,
         "sonde": 365,
+        "stdc": 180,
+        "orbcomm": 30,
+        "iridium": 30,
+        "dapnet": 180,
+        "twotone": 365,
+        "beacon406": 3650,
+        "remoteid": 7,
         "alerts": 90,
         "health": 365,
         "sat_empty": 7,

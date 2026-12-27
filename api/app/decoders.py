@@ -17,7 +17,7 @@ from typing import Any
 
 import aprslib
 
-from . import obs
+from . import aprsis, obs, sonde_predict
 
 
 class SinkDeque(deque):
@@ -35,7 +35,8 @@ class SinkDeque(deque):
 
 
 log: dict[str, deque[str]] = {
-    k: (SinkDeque(maxlen=30) if k == "sat" else deque(maxlen=30)) for k in ("ais", "ism", "aprs", "sonde", "sat", "rds", "sstv")
+    k: (SinkDeque(maxlen=30) if k == "sat" else deque(maxlen=30)) for k in ("ais", "ism", "aprs", "sonde", "sat", "rds", "sstv",
+                                                                                         "stdc", "aero", "orbcomm", "goes", "iridium", "dapnet", "gk2a", "elektro", "twotone", "beacon406", "wefax", "remoteid")
 }
 
 # AIS: campos que não interessam no estado do navio
@@ -104,7 +105,11 @@ def ism_line(line: str) -> None:
 
 
 def aprs_line(line: str) -> None:
-    line = line.strip()
+    # bytes fora de UTF-8 (Mic-E, por exemplo) chegam como surrogates: o gateway precisa do pacote intacto
+    data = line.encode("utf-8", "surrogateescape")
+    if data.startswith(b"APRS: "):
+        aprsis.heard(data[6:])
+    line = data.decode("utf-8", "replace").strip()
     if not line.startswith("APRS: "):
         if line and not line.startswith(("AFSK1200:", "multimon-ng", "Enabled demodulators")):
             log["aprs"].append(line[:300])
@@ -135,6 +140,10 @@ class SondeProtocol(asyncio.DatagramProtocol):
         if m.get("type") != "PAYLOAD_SUMMARY" or not m.get("callsign"):
             return
         keep = {k: v for k, v in m.items() if k not in ("type", "station")}
+        pred = sonde_predict.predict(m)
+        if pred:
+            keep["pred_lat"], keep["pred_lon"] = pred["lat"], pred["lon"]
+            keep["pred_seconds"], keep["descending"] = pred["seconds"], True
         try:
             obs.record("sonde", str(m["callsign"]), keep, lat=m.get("latitude"), lon=m.get("longitude"),
                        alt=m.get("altitude"))
@@ -159,7 +168,12 @@ def reset_rds() -> None:
     rds.clear()
 
 
-def rds_line(line: str) -> None:
+def rds_line(line: str, into: dict[str, Any] | None = None) -> None:
+    """`into`: estado da emissora de um receptor dedicado; sem ele, o do receptor principal."""
+    _rds_update(line, rds if into is None else into)
+
+
+def _rds_update(line: str, rds: dict[str, Any]) -> None:
     line = line.strip()
     if not line.startswith("{"):
         if line:

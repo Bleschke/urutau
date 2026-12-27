@@ -7,6 +7,9 @@ ultrafeeder ligado/desligado → inicia o novo modo. Os processos nascem em sess
 
 Com dois dongles (`URUTAU_ADSB_SERIAL` ≠ `URUTAU_SDR_SERIAL`), o ultrafeeder fica sempre ligado no
 dongle de ADS-B e a API só mexe no de decodificadores.
+
+Com mais receptores (`receivers.py`), cada um tem o próprio `Runtime`. As funções aqui recebem `rt`; sem ele,
+agem no receptor principal (`state`), o que troca de modo pelo painel e pela agenda.
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ import shlex
 import signal
 import time
 import wave
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,12 +28,14 @@ from typing import Any
 import docker
 import httpx
 
-from . import datalink, decoders, usbrecover
+from . import datalink, decoders, rtl_index, uat, usbrecover
 
-MODES = ("idle", "adsb", "fm", "airband", "spectrum", "acars", "vdl2", "ais", "ism", "aprs", "sonde", "sat", "sstv")
+MODES = ("idle", "adsb", "fm", "airband", "spectrum", "acars", "vdl2", "ais", "ism", "aprs", "sonde", "sat", "sstv",
+         "stdc", "aero", "orbcomm", "goes", "iridium", "dapnet", "gk2a", "elektro", "twotone", "beacon406", "wefax")
 DATALINK = ("acars", "vdl2")
 # modos em que a API (ou a sonda) segura o USB: o ultrafeeder tem de ficar parado (exceto dual)
-HOLDS_DONGLE = ("fm", "airband", "spectrum", "acars", "vdl2", "ais", "ism", "aprs", "sonde", "sat", "sstv")
+HOLDS_DONGLE = ("fm", "airband", "spectrum", "acars", "vdl2", "ais", "ism", "aprs", "sonde", "sat", "sstv",
+                "stdc", "aero", "orbcomm", "goes", "iridium", "dapnet", "gk2a", "elektro", "twotone", "beacon406", "wefax")
 
 SONDE_IMAGE = "ghcr.io/projecthorus/radiosonde_auto_rx:latest"
 SONDE_NAME = os.environ.get("SONDE_CONTAINER", "urutau-radiosonde")
@@ -49,9 +55,46 @@ class Runtime:
     last_error: str = ""
     started_at: float = 0.0
     params: dict[str, Any] = field(default_factory=dict)
+    # receptor dedicado: serial fixo e papel ("ais", "sat"…). None = principal, que usa sdr_serial()
+    serial: str | None = None
+    role: str = "main"
+    log: deque = field(default_factory=lambda: deque(maxlen=60))  # saída dos processos deste receptor
+    rds: dict[str, Any] = field(default_factory=dict)
 
 
 state = Runtime()
+dedicated: dict[str, Runtime] = {}  # serial → receptor dedicado; quem cria e supervisiona é receivers.py
+
+
+def runtime_for(role: str) -> Runtime | None:
+    return next((rt for rt in dedicated.values() if rt.role == role), None)
+
+
+def capture_rt() -> Runtime:
+    """Onde rodam Meteor e SSTV: o receptor reservado para satélites, se houver; senão o principal."""
+    return runtime_for("sat") or state
+
+
+def configured_receivers() -> list[dict[str, Any]]:
+    """Papéis salvos no painel. Vazio = instalação antiga, com um ou dois dongles pelo .env."""
+    try:
+        from . import store
+        v = store.load_config().get("receivers")
+        return [e for e in v if isinstance(e, dict)] if isinstance(v, list) else []
+    except Exception:
+        return []
+
+
+def _role_serial(role: str) -> str:
+    return next((str(e.get("serial") or "") for e in configured_receivers() if e.get("mode") == role), "")
+
+
+def has_main() -> bool:
+    """Há um receptor livre para trocar de modo? Sem papéis salvos, sempre há."""
+    return not configured_receivers() or bool(_role_serial("main"))
+
+
+NO_MAIN = "nenhum receptor está como principal"
 
 
 def _cfg_serial(key: str, env: str) -> str:
@@ -67,20 +110,26 @@ def _cfg_serial(key: str, env: str) -> str:
 
 
 def adsb_serial() -> str:
+    if configured_receivers():
+        return _role_serial("adsb")
     return _cfg_serial("adsb_serial", "URUTAU_ADSB_SERIAL")
 
 
 def sdr_serial() -> str:
+    if configured_receivers():
+        return _role_serial("main")
     return _cfg_serial("sdr_serial", "URUTAU_SDR_SERIAL")
 
 
 def dual() -> bool:
-    """Dois dongles distintos: ADS-B permanente + decodificadores no outro."""
+    """O ADS-B tem um dongle só dele."""
+    if configured_receivers():
+        return bool(adsb_serial())
     a, s = adsb_serial(), sdr_serial()
     return bool(a and s and a != s)
 
 
-def device_args(tool: str) -> list[str]:
+def device_args(tool: str, rt: Runtime | None = None) -> list[str]:
     """Argumentos de seleção do dongle de decodificadores.
 
     Sintaxe confirmada no container (vazio / sem serial = índice 0, comportamento atual):
@@ -92,8 +141,13 @@ def device_args(tool: str) -> list[str]:
     - dumpvdl2: ``--rtlsdr SERIAL``
     - satdump: ``--source_id SERIAL``
     - sonde: um único elemento, o valor de ``device_idx`` na config do auto_rx
+
+    rtl_fm, rtl_power, acarsdec e auto_rx leem um serial como ``00000002`` primeiro como índice: com três ou
+    mais dongles abririam o errado. `rtl_index.selector` troca o serial pelo índice certo nesses casos.
     """
-    serial = sdr_serial()
+    serial = rt.serial if rt is not None and rt.serial else sdr_serial()
+    if tool in ("rtl_fm", "rtl_power", "acarsdec", "sonde") or (tool == "dumpvdl2" and len(serial) != 8):
+        serial = rtl_index.selector(serial)
     if tool in ("rtl_fm", "rtl_power"):
         return ["-d", serial] if serial else []
     if tool == "rtl_433":
@@ -133,6 +187,11 @@ async def set_ultrafeeder(running: bool) -> None:
         state.last_error = f"docker: {e}"
         return
     if running:
+        from . import ufenv
+        try:
+            c = await asyncio.to_thread(ufenv.sync, c)
+        except Exception as e:
+            state.last_error = f"ultrafeeder: {e}"
         if c.status != "running":
             await asyncio.to_thread(c.start)
             # espera API JSON
@@ -152,14 +211,15 @@ async def set_ultrafeeder(running: bool) -> None:
 
 # ---------- processos ----------
 
-async def _spawn(*argv: str, stdin: Any = None, shell: bool = False) -> asyncio.subprocess.Process:
+async def _spawn(*argv: str, stdin: Any = None, shell: bool = False,
+                 rt: Runtime | None = None) -> asyncio.subprocess.Process:
     kw: dict[str, Any] = dict(stdin=stdin, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                               start_new_session=True, limit=1 << 20)
     if shell:
         proc = await asyncio.create_subprocess_shell(argv[0], **kw)
     else:
         proc = await asyncio.create_subprocess_exec(*argv, **kw)
-    state.procs.append(proc)
+    (rt or state).procs.append(proc)
     return proc
 
 
@@ -179,17 +239,29 @@ async def _kill(proc: asyncio.subprocess.Process) -> None:
             pass
 
 
-async def stop_proc() -> None:
-    if state.mode in DATALINK:
-        datalink.reset_live(None)
-    if state.mode == "sonde":
+async def stop_proc(rt: Runtime | None = None) -> None:
+    rt = rt or state
+    if rt.mode in (*DATALINK, "aero", "iridium"):
+        datalink.end_live(rt.mode)
+    if rt.mode == "sonde":
         await stop_sonde()
-    procs, state.procs, state.proc = state.procs, [], None
+    if rt.mode == "uat":
+        await asyncio.to_thread(uat.stop)
+    procs, rt.procs, rt.proc = rt.procs, [], None
     await asyncio.gather(*(_kill(p) for p in procs))
+    if rt.params.get("bias"):  # o SDR continua alimentando o cabo depois de fechado; o próximo modo não espera isso
+        from . import satcom
+        rt.params = {**rt.params, "bias": False}
+        try:
+            p = await asyncio.create_subprocess_exec(*satcom.biast_cmd(False, rt), stdout=asyncio.subprocess.DEVNULL,
+                                                     stderr=asyncio.subprocess.DEVNULL)
+            await asyncio.wait_for(p.wait(), timeout=5)
+        except (OSError, TimeoutError):
+            pass
 
 
-async def drain_audio() -> None:
-    for q in list(state.audio_queues):
+async def drain_audio(rt: Runtime | None = None) -> None:
+    for q in list((rt or state).audio_queues):
         while not q.empty():
             try:
                 q.get_nowait()
@@ -197,8 +269,8 @@ async def drain_audio() -> None:
                 break
 
 
-def _fanout_audio(chunk: bytes) -> None:
-    for q in list(state.audio_queues):
+def _fanout_audio(chunk: bytes, rt: Runtime | None = None) -> None:
+    for q in list((rt or state).audio_queues):
         if q.full():  # ouvinte lento: descarta o pedaço mais antigo, nunca trava o rtl_fm
             try:
                 q.get_nowait()
@@ -210,16 +282,16 @@ def _fanout_audio(chunk: bytes) -> None:
             pass
 
 
-async def _pump_audio(proc: asyncio.subprocess.Process) -> None:
+async def _pump_audio(proc: asyncio.subprocess.Process, rt: Runtime | None = None) -> None:
     assert proc.stdout
     while True:
         chunk = await proc.stdout.read(4096)
         if not chunk:
             break
-        _fanout_audio(chunk)
+        _fanout_audio(chunk, rt)
 
 
-async def _pump_log(proc: asyncio.subprocess.Process, sink: Any) -> None:
+async def _pump_log(proc: asyncio.subprocess.Process, sink: Any, rt: Runtime | None = None) -> None:
     """stderr → deque da UI. Também guarda o fim do texto para o caso de o processo morrer."""
     if not proc.stderr:
         return
@@ -230,17 +302,21 @@ async def _pump_log(proc: asyncio.subprocess.Process, sink: Any) -> None:
         text = re.sub(r"\x1b\[[0-9;]*m", "", line.decode(errors="replace")).strip()  # SatDump colore o log
         if text and "noninteger number of samples" not in text:  # aviso inofensivo do multimon-ng
             sink.append(text[:300])
+            if rt is not None:
+                rt.log.append(text[:300])
 
 
 async def _watch_exit(proc: asyncio.subprocess.Process, label: str, sink: Any, ok_exit: bool = False,
-                      after_ok: Callable[[], Awaitable[None]] | None = None) -> None:
+                      after_ok: Callable[[], Awaitable[None]] | None = None, rt: Runtime | None = None) -> None:
     """Se o processo principal morre sozinho (não por troca de modo), o modo vira idle com o erro.
-    `ok_exit`: sair com código 0 é o fim normal (captura de satélite com --timeout); `after_ok` roda em seguida."""
+    `ok_exit`: sair com código 0 é o fim normal (captura de satélite com --timeout); `after_ok` roda em seguida.
+    Num receptor dedicado, quem religa e cuida de queda de USB é o supervisor (`receivers.py`)."""
+    rt = rt or state
     await proc.wait()
-    if state.proc is proc and ok_exit and proc.returncode == 0:
-        await stop_proc()
-        state.mode = "idle"
-        state.params = {}
+    if rt.proc is proc and ok_exit and proc.returncode == 0:
+        await stop_proc(rt)
+        rt.mode = "idle"
+        rt.params = {}
         sink.append(f"api: {label} terminou normalmente")
         if after_ok is not None:
             try:
@@ -248,56 +324,64 @@ async def _watch_exit(proc: asyncio.subprocess.Process, label: str, sink: Any, o
             except Exception as e:  # o fim da captura nunca derruba o vigia
                 sink.append(f"api: depois de {label}: {e}")
         return
-    if state.proc is proc:
-        tail = " | ".join(list(sink)[-4:])
-        await stop_proc()
-        state.mode = "idle"
-        state.params = {}
-        state.last_error = f"{label} terminou (código {proc.returncode}): {tail}"[:500]
-        if usbrecover.is_drop(tail):
+    if rt.proc is proc:
+        tail = " | ".join(list(sink if rt is state else rt.log)[-4:])
+        await stop_proc(rt)
+        rt.mode = "idle"
+        rt.params = {}
+        rt.last_error = f"{label} terminou (código {proc.returncode}): {tail}"[:500]
+        if rt is state and usbrecover.is_drop(tail):
             _spawn_recovery(f"{label}: {tail}")
 
 
-def _begin(mode: str, params: dict[str, Any]) -> None:
-    state.mode = mode
-    state.started_at = time.time()
-    state.params = params
-    state.last_error = ""
+def _begin(mode: str, params: dict[str, Any], rt: Runtime | None = None) -> None:
+    rt = rt or state
+    rt.mode = mode
+    rt.started_at = time.time()
+    rt.params = params
+    rt.last_error = ""
 
 
-async def _release_for(mode: str) -> None:
-    await stop_proc()
-    await drain_audio()
-    await set_ultrafeeder(False)
+async def _release_for(mode: str, rt: Runtime | None = None) -> None:
+    rt = rt or state
+    await stop_proc(rt)
+    await drain_audio(rt)
+    if rt is state:
+        await set_ultrafeeder(False)
+    else:
+        rt.log.clear()
 
 
 # ---------- FM / airband ----------
 
-async def start_fm(freq_mhz: float, gain: float, am: bool = False) -> None:
-    await _release_for("airband" if am else "fm")
-    decoders.reset_rds()
-    dev = device_args("rtl_fm")
+async def start_fm(freq_mhz: float, gain: float, am: bool = False, rt: Runtime | None = None) -> None:
+    rt = rt or state
+    await _release_for("airband" if am else "fm", rt)
+    rds_store = decoders.rds if rt is state else rt.rds
+    rds_store.clear()
+    dev = device_args("rtl_fm", rt)
     if am:
         # airband AM → 12 kHz
-        proc = await _spawn("rtl_fm", *dev, "-f", f"{freq_mhz}M", "-M", "am", "-s", "12k", "-g", str(gain), "-")
-        state.proc = proc
-        _begin("airband", {"freq_mhz": freq_mhz, "gain": gain, "sample_rate": 12000, "am": True})
-        asyncio.create_task(_pump_audio(proc))
-        asyncio.create_task(_pump_log(proc, decoders.log["rds"]))
-        asyncio.create_task(_watch_exit(proc, "rtl_fm", decoders.log["rds"]))
+        proc = await _spawn("rtl_fm", *dev, "-f", f"{freq_mhz}M", "-M", "am", "-s", "12k", "-g", str(gain), "-",
+                            rt=rt)
+        rt.proc = proc
+        _begin("airband", {"freq_mhz": freq_mhz, "gain": gain, "sample_rate": 12000, "am": True}, rt)
+        asyncio.create_task(_pump_audio(proc, rt))
+        asyncio.create_task(_pump_log(proc, decoders.log["rds"], rt))
+        asyncio.create_task(_watch_exit(proc, "rtl_fm", decoders.log["rds"], rt=rt))
         return
 
     # WBFM: o rtl_fm entrega o MPX cru a 171 kHz (com piloto e subportadora RDS em 57 kHz).
     # A API divide: redsea decodifica o RDS; o sox filtra 15 kHz, aplica de-ênfase de 75 µs
     # (padrão das Américas; polo único em 2122 Hz) e reamostra para 48 kHz de áudio.
     rtl = await _spawn("rtl_fm", *dev, "-M", "fm", "-l", "0", "-A", "std", "-p", "0", "-s", "171k",
-                       "-g", str(gain), "-F", "9", "-f", f"{freq_mhz}M", "-")
+                       "-g", str(gain), "-F", "9", "-f", f"{freq_mhz}M", "-", rt=rt)
     sox = await _spawn("sox", "-t", "raw", "-r", "171000", "-e", "signed", "-b", "16", "-c", "1", "-",
                        "-t", "raw", "-r", "48000", "-e", "signed", "-b", "16", "-c", "1", "-",
-                       "lowpass", "15000", "lowpass", "-1", "2122", "vol", "2", stdin=asyncio.subprocess.PIPE)
-    rds = await _spawn("redsea", "-r", "171000", "--show-partial", stdin=asyncio.subprocess.PIPE)
-    state.proc = rtl
-    _begin("fm", {"freq_mhz": freq_mhz, "gain": gain, "sample_rate": 48000, "am": False, "rds": True})
+                       "lowpass", "15000", "lowpass", "-1", "2122", "vol", "2", stdin=asyncio.subprocess.PIPE, rt=rt)
+    rds = await _spawn("redsea", "-r", "171000", "--show-partial", stdin=asyncio.subprocess.PIPE, rt=rt)
+    rt.proc = rtl
+    _begin("fm", {"freq_mhz": freq_mhz, "gain": gain, "sample_rate": 48000, "am": False, "rds": True}, rt)
 
     async def split() -> None:
         assert rtl.stdout
@@ -326,14 +410,14 @@ async def start_fm(freq_mhz: float, gain: float, am: bool = False) -> None:
             line = await rds.stdout.readline()
             if not line:
                 break
-            decoders.rds_line(line.decode(errors="replace"))
+            decoders.rds_line(line.decode(errors="replace"), rds_store)
 
     asyncio.create_task(split())
-    asyncio.create_task(_pump_audio(sox))
+    asyncio.create_task(_pump_audio(sox, rt))
     asyncio.create_task(rds_lines())
     for p, sink in ((rtl, decoders.log["rds"]), (sox, decoders.log["rds"]), (rds, decoders.log["rds"])):
-        asyncio.create_task(_pump_log(p, sink))
-    asyncio.create_task(_watch_exit(rtl, "rtl_fm", decoders.log["rds"]))
+        asyncio.create_task(_pump_log(p, sink, rt))
+    asyncio.create_task(_watch_exit(rtl, "rtl_fm", decoders.log["rds"], rt=rt))
 
 
 # ---------- SSTV ----------
@@ -341,10 +425,10 @@ async def start_fm(freq_mhz: float, gain: float, am: bool = False) -> None:
 SSTV_RATE = 12000
 
 
-def sstv_rx_script(freq_mhz: float, gain: float, dur: int) -> str:
+def sstv_rx_script(freq_mhz: float, gain: float, dur: int, rt: Runtime | None = None) -> str:
     """rtl_fm (NBFM largo: o Doppler de ±10 kHz em 437 MHz vira DC, que o -E dc tira) → sox (300–3000 Hz,
     12 kHz). O `timeout` encerra no fim da passagem; o sox sai com 0 no fim do áudio."""
-    rtl = ["rtl_fm", *device_args("rtl_fm"), "-M", "fm", "-s", "48k", "-E", "dc", "-g", str(gain),
+    rtl = ["rtl_fm", *device_args("rtl_fm", rt), "-M", "fm", "-s", "48k", "-E", "dc", "-g", str(gain),
            "-f", f"{freq_mhz}M", "-"]
     sox = ["sox", "-t", "raw", "-r", "48000", "-e", "signed", "-b", "16", "-c", "1", "-",
            "-t", "raw", "-r", str(SSTV_RATE), "-e", "signed", "-b", "16", "-c", "1", "-",
@@ -354,18 +438,20 @@ def sstv_rx_script(freq_mhz: float, gain: float, dur: int) -> str:
 
 
 async def start_sstv(freq_mhz: float, gain: float, out: Any, dur: int, on_line: Callable[[str], Any],
-                     params: dict[str, Any], after_ok: Callable[[], Awaitable[None]] | None = None) -> None:
+                     params: dict[str, Any], after_ok: Callable[[], Awaitable[None]] | None = None,
+                     rt: Runtime | None = None) -> None:
     """Áudio do rádio → decodificador `urutau-sstv` + `audio.wav` na pasta da captura + player ao vivo.
     O processo vigiado é o decodificador: ele só sai depois de salvar a imagem incompleta do fim do áudio."""
-    await _release_for("sstv")
+    rt = rt or state
+    await _release_for("sstv", rt)
     sink = decoders.log["sstv"]
     sink.clear()
-    rx = await _spawn("sh", "-c", sstv_rx_script(freq_mhz, gain, dur))
+    rx = await _spawn("sh", "-c", sstv_rx_script(freq_mhz, gain, dur, rt), rt=rt)
     dec = await _spawn("urutau-sstv", "--rate", str(SSTV_RATE), "--out", str(out),
-                       stdin=asyncio.subprocess.PIPE)
-    state.proc = dec
+                       stdin=asyncio.subprocess.PIPE, rt=rt)
+    rt.proc = dec
     _begin("sstv", params | {"freq_mhz": freq_mhz, "gain": gain, "sample_rate": SSTV_RATE,
-                             "until": time.time() + dur})
+                             "until": time.time() + dur}, rt)
 
     async def split() -> None:
         assert rx.stdout
@@ -379,7 +465,7 @@ async def start_sstv(freq_mhz: float, gain: float, out: Any, dur: int, on_line: 
                 if not chunk:
                     break
                 wav.writeframesraw(chunk)
-                _fanout_audio(chunk)
+                _fanout_audio(chunk, rt)
                 if dec.stdin and not dec.stdin.is_closing():
                     try:
                         dec.stdin.write(chunk)
@@ -404,26 +490,28 @@ async def start_sstv(freq_mhz: float, gain: float, out: Any, dur: int, on_line: 
 
     asyncio.create_task(split())
     asyncio.create_task(events())
-    asyncio.create_task(_pump_log(rx, sink))
-    asyncio.create_task(_pump_log(dec, sink))
-    asyncio.create_task(_watch_exit(dec, "urutau-sstv", sink, ok_exit=True, after_ok=after_ok))
+    asyncio.create_task(_pump_log(rx, sink, rt))
+    asyncio.create_task(_pump_log(dec, sink, rt))
+    asyncio.create_task(_watch_exit(dec, "urutau-sstv", sink, ok_exit=True, after_ok=after_ok, rt=rt))
 
 
 # ---------- decodificadores de linha (um JSON/linha por mensagem) ----------
 
 async def start_lines(mode: str, cmd: list[str] | str, on_line: Callable[[str], Any], params: dict[str, Any],
                       sink: Any, label: str, ok_exit: bool = False,
-                      after_ok: Callable[[], Awaitable[None]] | None = None) -> None:
+                      after_ok: Callable[[], Awaitable[None]] | None = None,
+                      rt: Runtime | None = None, errors: str = "replace") -> None:
     """Roda `cmd` (lista = exec; str = shell, para pipelines) e entrega cada linha do stdout a `on_line`
     numa thread (o SQLite não pode travar o loop). stdbuf: sem TTY o stdout iria em blocos de 4 KB."""
-    await _release_for(mode)
+    rt = rt or state
+    await _release_for(mode, rt)
     sink.clear()
     if isinstance(cmd, str):
-        proc = await _spawn(cmd, shell=True)
+        proc = await _spawn(cmd, shell=True, rt=rt)
     else:
-        proc = await _spawn("stdbuf", "-oL", "-eL", *cmd)
-    state.proc = proc
-    _begin(mode, params)
+        proc = await _spawn("stdbuf", "-oL", "-eL", *cmd, rt=rt)
+    rt.proc = proc
+    _begin(mode, params, rt)
 
     async def pump() -> None:
         assert proc.stdout
@@ -432,34 +520,51 @@ async def start_lines(mode: str, cmd: list[str] | str, on_line: Callable[[str], 
             if not line:
                 break
             try:
-                await asyncio.to_thread(on_line, line.decode(errors="replace"))
+                await asyncio.to_thread(on_line, line.decode(errors=errors))
             except Exception as e:  # nunca derruba a leitura por causa de uma linha
                 sink.append(f"api: {e}")
 
     asyncio.create_task(pump())
-    asyncio.create_task(_pump_log(proc, sink))
-    asyncio.create_task(_watch_exit(proc, label, sink, ok_exit, after_ok))
+    asyncio.create_task(_pump_log(proc, sink, rt))
+    asyncio.create_task(_watch_exit(proc, label, sink, ok_exit, after_ok, rt))
 
 
-async def start_datalink(source: str, freqs: list[float], gain: float) -> str:
+async def start_datalink(source: str, freqs: list[float], gain: float, rt: Runtime | None = None) -> str:
     """ACARS (acarsdec) ou VDL2 (dumpvdl2): uma linha JSON por mensagem no stdout → SQLite.
     Devolve "" ou a mensagem de erro (frequências que não cabem na janela do dongle)."""
     freqs = sorted({round(float(f), 3) for f in freqs})
     err = datalink.check_freqs(source, freqs)
     if err:
         return err
+    from . import feeders
+    share = feeders.decoder_args(source)
+    if share and not await asyncio.to_thread(feeders.airframes_resolves):
+        # o acarsdec sai com erro se não resolve o destino: sem internet, a recepção local continua
+        share = []
+        datalink.decoder_log.append("api: feed.airframes.io inacessível; recebendo sem enviar")
     if source == "acars":
-        cmd = ["acarsdec", "-o", "4", "-g", str(gain), *device_args("acarsdec"), *[f"{f:.3f}" for f in freqs]]
+        cmd = ["acarsdec", "-o", "4", "-g", str(gain), *share, *device_args("acarsdec", rt), *[f"{f:.3f}" for f in freqs]]
     else:
-        cmd = ["dumpvdl2", "--output", "decoded:json:file:path=-", *device_args("dumpvdl2"), "--gain", str(gain),
+        cmd = ["dumpvdl2", "--output", "decoded:json:file:path=-", *share, *device_args("dumpvdl2", rt), "--gain", str(gain),
                *[f"{f:.3f}M" for f in freqs]]
 
     def on_line(line: str) -> None:
         datalink.ingest_line(source, line)
 
     await start_lines(source, cmd, on_line, {"freqs": freqs, "gain": gain}, datalink.decoder_log,
-                      cmd[0])
+                      cmd[0], rt=rt)
     datalink.reset_live(source)
+    return ""
+
+
+async def start_uat(gain: float | None, rt: Runtime) -> str:
+    await _release_for("uat", rt)
+    try:
+        await asyncio.to_thread(uat.start, rt.serial or "", gain)
+    except Exception as e:
+        rt.mode = "idle"
+        return f"dump978: {e}"[:500]
+    _begin("uat", {"freq_mhz": 978.0, "gain": gain}, rt)
     return ""
 
 
@@ -477,9 +582,12 @@ def sonde_status() -> dict[str, Any]:
         return {"running": False, "status": "ausente"}
 
 
-async def start_sonde(lat: float, lon: float, gain: float, min_mhz: float, max_mhz: float) -> str:
-    await _release_for("sonde")
+async def start_sonde(lat: float, lon: float, gain: float, min_mhz: float, max_mhz: float,
+                      rt: Runtime | None = None) -> str:
+    rt = rt or state
+    await _release_for("sonde", rt)
     decoders.log["sonde"].clear()
+    from . import feeders
 
     def run() -> str:
         cli = _docker()
@@ -495,9 +603,9 @@ async def start_sonde(lat: float, lon: float, gain: float, min_mhz: float, max_m
         except Exception:
             pass
         # a config do auto_rx é gerada a partir do exemplo da própria imagem.
-        # SondeHub (upload público da posição da estação) fica DESLIGADO: nada sai desta máquina.
+        # SondeHub fica DESLIGADO, a não ser que a pessoa o ligue na aba Feeders (feeders.sonde_settings).
         # device_idx aceita índice ou serial; o exemplo traz [sdr_2] — apagamos para não disputar o ADS-B.
-        idx = device_args("sonde")[0]
+        idx = device_args("sonde", rt)[0]
         sets = {
             "station_lat": lat, "station_lon": lon, "station_alt": 20,
             "sondehub_enabled": "False", "uploader_callsign": "LOCAL",
@@ -505,6 +613,7 @@ async def start_sonde(lat: float, lon: float, gain: float, min_mhz: float, max_m
             "payload_summary_enabled": "True", "payload_summary_host": api_host,
             "payload_summary_port": 55673, "web_control": "False",
         }
+        sets |= feeders.sonde_settings()
         sed = " ".join(f"-e 's|^{k} = .*|{k} = {v}|'" for k, v in sets.items())
         script = (
             f"cp station.cfg.example station.cfg && sed -i {sed} station.cfg && "
@@ -531,10 +640,10 @@ async def start_sonde(lat: float, lon: float, gain: float, min_mhz: float, max_m
     except Exception as e:
         err = f"radiosonde: {e}"
     if err:
-        state.mode = "idle"
-        state.last_error = err
+        rt.mode = "idle"
+        rt.last_error = err
         return err
-    _begin("sonde", {"min_mhz": min_mhz, "max_mhz": max_mhz, "gain": gain})
+    _begin("sonde", {"min_mhz": min_mhz, "max_mhz": max_mhz, "gain": gain}, rt)
     return ""
 
 
@@ -578,28 +687,34 @@ async def start_idle() -> None:
     _begin("idle", {})
 
 
-async def run_spectrum(start_mhz: float, end_mhz: float, bin_khz: float, gain: float, seconds: int = 12) -> list[dict[str, float]]:
-    await stop_proc()
-    await set_ultrafeeder(False)
+async def run_spectrum(start_mhz: float, end_mhz: float, bin_khz: float, gain: float, seconds: int = 12,
+                       rt: Runtime | None = None) -> list[dict[str, float]]:
+    rt = rt or state
+    if rt is state and not has_main():
+        state.last_error = NO_MAIN
+        return []
+    await stop_proc(rt)
+    if rt is state:
+        await set_ultrafeeder(False)
     # limpa os parâmetros do modo anterior (senão o status seguia mostrando a freq. do FM/airband)
-    _begin("spectrum", {"start_mhz": start_mhz, "end_mhz": end_mhz})
-    out = f"/tmp/spectrum_{int(time.time())}.csv"
+    _begin("spectrum", {"start_mhz": start_mhz, "end_mhz": end_mhz}, rt)
+    out = f"/tmp/spectrum_{time.time_ns()}.csv"
     bin_hz = int(bin_khz * 1000)
     proc = await asyncio.create_subprocess_exec(
-        "rtl_power", *device_args("rtl_power"),
+        "rtl_power", *device_args("rtl_power", rt),
         "-f", f"{start_mhz}M:{end_mhz}M:{bin_hz}", "-g", str(gain), "-i", "1", "-e", f"{seconds}s", out,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    state.proc = proc
-    state.procs = [proc]
+    rt.proc = proc
+    rt.procs = [proc]
     stderr = await proc.stderr.read() if proc.stderr else b""
     await proc.wait()
-    state.proc = None
-    state.procs = []
+    rt.proc = None
+    rt.procs = []
     if proc.returncode not in (0, -15) and not os.path.exists(out):
-        state.last_error = stderr.decode(errors="replace")[-400:]
-        state.mode = "idle"
+        rt.last_error = stderr.decode(errors="replace")[-400:]
+        rt.mode = "idle"
         return []
 
     points: dict[float, list[float]] = {}
@@ -624,8 +739,8 @@ async def run_spectrum(start_mhz: float, end_mhz: float, bin_khz: float, gain: f
         {"hz": hz, "mhz": hz / 1e6, "db": sum(vals) / len(vals)}
         for hz, vals in sorted(points.items())
     ]
-    state.spectrum = series
-    state.spectrum_meta = {
+    rt.spectrum = series
+    rt.spectrum_meta = {
         "start_mhz": start_mhz,
         "end_mhz": end_mhz,
         "bin_khz": bin_khz,
@@ -634,9 +749,9 @@ async def run_spectrum(start_mhz: float, end_mhz: float, bin_khz: float, gain: f
         "points": len(series),
         "ts": time.time(),
     }
-    state.mode = "idle"
-    state.params = {}
-    state.last_error = ""
+    rt.mode = "idle"
+    rt.params = {}
+    rt.last_error = ""
     return series
 
 
@@ -655,8 +770,10 @@ async def usb_recover(reason: str, serial: str = "") -> None:
     """Sinal de queda do USB: espera, reseta a porta e tenta de novo (política em `usbrecover`).
     Dá certo → volta ao que estava rodando; falha 3x → o dongle é tratado como desconectado."""
     from . import flightlog, modes  # import tardio: modes importa sdr
-    if not serial and dual():
+    if not serial and (dual() or configured_receivers()):
         serial = sdr_serial()
+    if configured_receivers() and serial not in (adsb_serial(), sdr_serial()):
+        return  # receptor dedicado: o supervisor cuida (receivers.py)
     if dual() and serial not in (adsb_serial(), sdr_serial()):
         return
     was_adsb = serial == adsb_serial() if dual() else state.mode == "adsb"
@@ -697,6 +814,7 @@ async def guard_loop() -> None:
             now = {d["serial"] for d in await asyncio.to_thread(usbrecover.find_dongles)}
             gone = present - now
             present = now
+            gone -= set(dedicated)
             if gone and not _bg_tasks:
                 missing = gone
                 _spawn_recovery("dongle saiu do barramento USB", sorted(gone)[0])
@@ -725,6 +843,7 @@ async def guard_loop() -> None:
 
 
 def status() -> dict[str, Any]:
+    from . import receivers  # import tardio: receivers importa sdr
     is_dual = dual()
     return {
         "mode": state.mode,
@@ -739,8 +858,12 @@ def status() -> dict[str, Any]:
         "usb_recovery": dict(usbrecover.status),
         "adsb_serial": adsb_serial(),
         "sdr_serial": sdr_serial(),
+        "has_main": has_main(),
+        "receivers": receivers.summary(),
         "dongle_hint": (
-            "Dois dongles: ADS-B permanente + decodificadores no outro"
+            "Papéis definidos na aba Receptores"
+            if configured_receivers()
+            else "Dois dongles: ADS-B permanente + decodificadores no outro"
             if is_dual
             else "RTL-SDR V4 via USB (um modo por vez)"
         ),

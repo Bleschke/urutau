@@ -1,0 +1,24 @@
+# Só o código Python por cima da imagem publicada: compila em segundos, sem refazer SatDump, AIS-catcher etc.
+# Serve enquanto api/requirements.txt, api/sstv e os decodificadores forem os mesmos da versão em BASE.
+# IRIDIUM=1 (no .env) compila também o iridium-sniffer, programa de terceiros (GPL-3), numa versão fixa.
+ARG BASE=0.24.0
+ARG IRIDIUM=0
+
+FROM ghcr.io/mateuspestana/urutau-api:${BASE} AS iridium-0
+RUN mkdir -p /opt/iridium
+
+FROM ghcr.io/mateuspestana/urutau-api:${BASE} AS iridium-1
+ARG IRIDIUM_COMMIT=727c1e9dbe0198a2f41659dea3da6e91ce7c764d
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates cmake gcc g++ make pkg-config libfftw3-dev \
+ && git init -q /src && cd /src \
+ && git fetch -q --depth 1 https://github.com/alphafox02/iridium-sniffer.git ${IRIDIUM_COMMIT} \
+ && git checkout -q FETCH_HEAD \
+ && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j"$(nproc)" \
+ && mkdir -p /opt/iridium && cp build/iridium-sniffer /opt/iridium/
+
+FROM iridium-${IRIDIUM} AS iridium
+
+FROM ghcr.io/mateuspestana/urutau-api:${BASE}
+COPY --from=iridium /opt/iridium/ /usr/local/bin/
+COPY app /app/app

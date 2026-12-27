@@ -28,6 +28,13 @@ DATASETS = (
     "aprs",
     "ism",
     "sonde",
+    "stdc",
+    "orbcomm",
+    "iridium",
+    "dapnet",
+    "twotone",
+    "beacon406",
+    "remoteid",
     "datalink",
     "events",
     "range",
@@ -35,7 +42,7 @@ DATASETS = (
     "alerts",
 )
 
-OBS_SOURCES = ("ais", "aprs", "ism", "sonde")
+OBS_SOURCES = obs.SOURCES
 
 # CSV: campos fixos; colunas JSON aninhadas vão como texto (use JSONL para estrutura)
 _SIGHTING_FIELDS = flightlog.CSV_FIELDS

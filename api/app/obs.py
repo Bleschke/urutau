@@ -20,7 +20,8 @@ from typing import Any
 from . import store
 
 DB_PATH = store.DATA / "decoders.db"
-TRACK_EVERY_S = {"ais": 30.0, "aprs": 0.0, "sonde": 2.0}
+SOURCES = ("ais", "aprs", "ism", "sonde", "stdc", "orbcomm", "iridium", "dapnet", "twotone", "beacon406", "remoteid")
+TRACK_EVERY_S = {"orbcomm": 60.0, "iridium": 60.0, "ais": 30.0, "aprs": 0.0, "sonde": 2.0}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS objects (
@@ -165,6 +166,12 @@ def record(source: str, key: str, data: dict[str, Any], *, lat: Any = None, lon:
             alerts.on_obs(source, key, clean, lat=lat, lon=lon, alt=alt, is_new=is_new, now=ts)
         except Exception:
             pass
+
+
+def seen_since(source: str, key: str, ts: float) -> bool:
+    with _lock:
+        return _db().execute("SELECT 1 FROM objects WHERE source=? AND key=? AND last_ts >= ?",
+                             (source, key, ts)).fetchone() is not None
 
 
 def objects(source: str, since: float | None = None, limit: int = 2000) -> list[dict[str, Any]]:

@@ -461,7 +461,7 @@ def _write_capture_meta(out: Path, extra: dict[str, Any]) -> None:
 
 
 def live_status() -> dict[str, Any] | None:
-    if not live or sdr.state.mode != "sat":
+    if not live or sdr.capture_rt().mode != "sat":
         return None
     elapsed = time.time() - float(live.get("started_at") or time.time())
     return {
@@ -601,7 +601,8 @@ def _restore_sink_append() -> None:
 
 async def _spawn_satdump(pipeline: str, out: Path, meta: dict[str, Any], g: float, dur: int,
                          sat_id: str) -> None:
-    cmd = ["satdump", "live", pipeline, str(out), "--source", "rtlsdr", *sdr.device_args("satdump"),
+    rt = sdr.capture_rt()
+    cmd = ["satdump", "live", pipeline, str(out), "--source", "rtlsdr", *sdr.device_args("satdump", rt),
            "--samplerate", "1.024e6", "--frequency", f"{meta['freq']}e6", "--gain", str(g),
            "--timeout", str(max(30, dur)), "--finish_processing", *_fill_args(store.load_config())]
     sink = decoders.log["sat"]
@@ -617,14 +618,14 @@ async def _spawn_satdump(pipeline: str, out: Path, meta: dict[str, Any], g: floa
         "sat", cmd, on_line,
         {"sat": meta["name"], "sat_id": sat_id, "freq_mhz": meta["freq"], "gain": g,
          "until": time.time() + dur, "dir": out.name, "pipeline": pipeline},
-        sink, "satdump", ok_exit=True, after_ok=_after_natural_end)
+        sink, "satdump", ok_exit=True, after_ok=_after_natural_end, rt=rt)
 
 
 async def _after_natural_end() -> None:
     """O SatDump saiu sozinho no fim da passagem: fecha a captura e, se ela foi manual, devolve o dongle
     ao último modo escolhido (a agenda devolve o das capturas dela)."""
     from . import modes, schedule  # import tardio: os dois importam sats
-    if not schedule.job and sdr.state.mode == "idle":
+    if sdr.capture_rt() is sdr.state and not schedule.job and sdr.state.mode == "idle":
         st = modes.remembered()
         await modes.apply(st["mode"], st.get("freq"), st.get("gain"), st.get("freqs"), origin="satélite: fim")
     await finalize_capture()  # depois: o processamento offline do .cadu não segura o dongle
@@ -638,7 +639,7 @@ async def _monitor_capture() -> None:
             await asyncio.sleep(2)
             if not live or live.get("finalized"):
                 return
-            if sdr.state.mode != "sat":
+            if sdr.capture_rt().mode != "sat":
                 await finalize_capture(interrupted=True)
                 return
             # auto: após 120 s com SNR alto e sem sync → tenta 80k pelo restante
@@ -728,7 +729,8 @@ async def _noise_probe(gain: float) -> dict[str, Any]:
     from .health import band_stats  # tardio: health importa modes, que importa sats
     try:
         points = await asyncio.wait_for(
-            sdr.run_spectrum(NOISE_START_MHZ, NOISE_END_MHZ, NOISE_BIN_KHZ, gain, NOISE_PROBE_S),
+            sdr.run_spectrum(NOISE_START_MHZ, NOISE_END_MHZ, NOISE_BIN_KHZ, gain, NOISE_PROBE_S,
+                             rt=sdr.capture_rt()),
             timeout=NOISE_PROBE_S + 15)
     except Exception as e:
         decoders.log["sat"].append(f"api: piso de ruído não medido ({e})")

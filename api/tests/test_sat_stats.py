@@ -94,7 +94,7 @@ def test_detalhe_da_captura_lista_imagens_e_produtos(tmp_path, monkeypatch):
 
 
 def test_piso_de_ruido_antes_da_captura(monkeypatch):
-    async def fake_spectrum(a, b, binw, gain, secs):
+    async def fake_spectrum(a, b, binw, gain, secs, rt=None):
         assert 137.4 <= a < 137.9 < b and secs == sats.NOISE_PROBE_S
         return [{"mhz": 137.5 + i * 0.01, "db": -30.0 + (i % 3)} for i in range(30)]
 

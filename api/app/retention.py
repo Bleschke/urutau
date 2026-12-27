@@ -32,6 +32,13 @@ DEFAULT_RETENTION: dict[str, int | None] = {
     "aprs": 180,
     "ism": 90,
     "sonde": 365,
+    "stdc": 180,
+    "orbcomm": 30,
+    "iridium": 30,
+    "dapnet": 180,
+    "twotone": 365,
+    "beacon406": 3650,
+    "remoteid": 7,
     "alerts": 90,
     "health": 365,
     "sat_empty": 7,  # dias; pastas de captura sem imagem
@@ -128,7 +135,7 @@ def simulate(cfg: dict[str, int | None] | None = None) -> dict[str, int]:
     else:
         would["alerts"] = 0
 
-    for src in ("ais", "aprs", "ism", "sonde"):
+    for src in obs.SOURCES:
         cut = _cutoff(cfg.get(src))
         if cut is None:
             would[src] = 0
@@ -205,7 +212,7 @@ def run(cfg: dict[str, int | None] | None = None, *, vacuum: bool = True) -> dic
     before = _data_bytes()
     deleted = dict.fromkeys(
         ["sightings", "positions", "events", "datalink", "alerts",
-         "ais", "aprs", "ism", "sonde", "health", "range", "sat_empty", "recordings"],
+         *obs.SOURCES, "health", "range", "sat_empty", "recordings"],
         0,
     )
     vacuumed: list[str] = []
@@ -297,7 +304,7 @@ def run(cfg: dict[str, int | None] | None = None, *, vacuum: bool = True) -> dic
     obs_n = 0
     with obs._lock:
         db = obs._db()
-        for src in ("ais", "aprs", "ism", "sonde"):
+        for src in obs.SOURCES:
             cut = _cutoff(cfg.get(src))
             if cut is None:
                 continue

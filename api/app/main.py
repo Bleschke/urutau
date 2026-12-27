@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -20,19 +20,25 @@ from . import (
     __version__,
     aircraftdb,
     alerts,
+    aprsis,
     auth,
+    backup,
     datalink,
     decoders,
     experiments,
     export,
+    feeders,
     flightlog,
     health,
     modes,
     obs,
     range_study,
     rec,
+    receivers,
+    remoteid,
     report_html,
     retention,
+    satcom,
     sats,
     schedule,
     sdr,
@@ -53,14 +59,21 @@ async def lifespan(_app: FastAPI):
     obs.init()
     alerts.init()
     await decoders.start_sonde_listener()
+    await satcom.listen()
+    await remoteid.listen()
     flightlog.log_event("api_start")
     range_study.start_background()
-    restore = asyncio.create_task(modes.restore())  # volta ao último modo escolhido
+    restore = asyncio.create_task(receivers.boot())  # papéis dos receptores e último modo escolhido
     guard = asyncio.create_task(sdr.guard_loop())
     agenda = asyncio.create_task(schedule.scheduler_loop())
     retain = asyncio.create_task(retention.retention_loop())
     updates = asyncio.create_task(update_check.update_loop())
     tower = asyncio.create_task(tower_cycle.loop())
+    radios = asyncio.create_task(receivers.loop())
+    feeds = asyncio.create_task(feeders.loop())
+    igate = asyncio.create_task(aprsis.loop())
+    goes_clean = asyncio.create_task(satcom.loop())
+    rid = asyncio.create_task(remoteid.ble_loop())
     yield
     restore.cancel()
     guard.cancel()
@@ -68,7 +81,15 @@ async def lifespan(_app: FastAPI):
     retain.cancel()
     updates.cancel()
     tower.cancel()
+    radios.cancel()
+    feeds.cancel()
+    igate.cancel()
+    goes_clean.cancel()
+    rid.cancel()
+    satcom.close()
+    remoteid.close()
     await rec.stop()
+    await receivers.shutdown()
     await sdr.stop_proc()  # não deixa o container da sonda órfão
     task = range_study.study._task
     if task:
@@ -103,6 +124,8 @@ app.include_router(experiments.router)
 
 
 class ModeRequest(BaseModel):
+    rate: int | None = None  # Aero: 600, 1200 ou 10500
+    bias: bool | None = None  # satcom: alimenta o LNA pelo cabo
     scan_started_at: float | None = None
     mode: str
     freq_mhz: float | None = None
@@ -182,6 +205,26 @@ class ConfigIn(BaseModel):
     sstv_min_clear_s: float | None = Field(default=None, ge=0, le=1800)
     sstv_manual_events: list[SstvManualEventIn] | None = None
     rec_max_gb: float | None = None
+    goes_keep_h: float | None = Field(None, ge=1, le=2160)
+    goes_max_gb: float | None = Field(None, ge=0.1, le=1000)
+    dapnet_freq_mhz: float | None = None
+    dapnet_gain: float | None = None
+    gk2a_freq_mhz: float | None = None
+    elektro_freq_mhz: float | None = None
+    two_tone_freq_mhz: float | None = None
+    two_tone_gain: float | None = None
+    two_tone_record: bool | None = None
+    two_tone_pairs: list[dict[str, Any]] | None = None
+    beacon406_freq_mhz: float | None = None
+    beacon406_gain: float | None = None
+    wefax_freq_mhz: float | None = None
+    wefax_gain: float | None = None
+    wefax_source: str | None = None
+    wefax_sideband: str | None = None
+    wefax_lpm: int | None = None
+    wefax_ioc: int | None = None
+    remoteid_enabled: bool | None = None
+    remoteid_ble: bool | None = None
     tiles_max_mb: float | None = None
     adsb_serial: str | None = None
     sdr_serial: str | None = None
@@ -202,6 +245,162 @@ async def health_ok() -> dict[str, str]:
     return {"status": "ok"}
 
 
+class ReceiverIn(BaseModel):
+    serial: str
+    name: str = ""
+    mode: str = "off"
+    freq: float | None = None
+    freqs: list[float] | None = None
+    gain: float | None = None
+    rate: int | None = None
+    bias: bool = False
+
+
+class ReceiversIn(BaseModel):
+    items: list[ReceiverIn] = Field(max_length=32)
+
+
+@app.get("/api/satcom")
+def satcom_get() -> dict[str, Any]:
+    return satcom.view()
+
+
+@app.get("/api/goes")
+def goes_get(limit: int = 60, service: str = "goes") -> dict[str, Any]:
+    if service not in satcom.IMG_SERVICES:
+        raise HTTPException(404, "serviço desconhecido")
+    return satcom.goes_images(max(1, min(limit, 300)), service)
+
+
+@app.get("/api/goes/thumb/{rel:path}")
+def goes_thumb(rel: str, w: int = 480, service: str = "goes") -> Any:
+    p = sats.make_thumb(rel, w, satcom.img_dir(service if service in satcom.IMG_SERVICES else "goes"))
+    if not p:
+        raise HTTPException(404, "imagem não encontrada")
+    return FileResponse(p, media_type="image/jpeg")
+
+
+@app.get("/api/goes/file/{rel:path}")
+def goes_file(rel: str, service: str = "goes") -> Any:
+    p = sats.safe_path(rel, satcom.img_dir(service if service in satcom.IMG_SERVICES else "goes"))
+    if not p or p.suffix.lower() not in (*satcom.IMG_SUFFIXES, ".txt"):
+        raise HTTPException(404, "arquivo não encontrado")
+    return FileResponse(p, media_type="text/plain; charset=utf-8" if p.suffix.lower() == ".txt" else None)
+
+
+@app.get("/api/wefax")
+def wefax_get(limit: int = 60) -> dict[str, Any]:
+    from . import wefax
+    return wefax.images(max(1, min(limit, 300)))
+
+
+@app.get("/api/wefax/thumb/{rel:path}")
+def wefax_thumb(rel: str, w: int = 480) -> Any:
+    from . import wefax
+    p = sats.make_thumb(rel, w, wefax.WEFAX_DIR)
+    if not p:
+        raise HTTPException(404, "imagem não encontrada")
+    return FileResponse(p, media_type="image/jpeg")
+
+
+@app.get("/api/wefax/file/{rel:path}")
+def wefax_file(rel: str) -> Any:
+    from . import wefax
+    p = sats.safe_path(rel, wefax.WEFAX_DIR)
+    if not p or p.suffix.lower() != ".png":
+        raise HTTPException(404, "arquivo não encontrado")
+    return FileResponse(p, media_type="image/png")
+
+
+@app.get("/api/backup")
+def backup_get() -> Any:
+    return Response(backup.make(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="urutau-backup.zip"'})
+
+
+@app.post("/api/backup/inspect")
+async def backup_inspect(file: UploadFile) -> dict[str, Any]:
+    try:
+        return backup.inspect(await file.read())
+    except Exception as e:
+        raise HTTPException(400, f"não é um backup válido: {e}") from e
+
+
+@app.post("/api/restore")
+async def restore_post(file: UploadFile, confirm: str = Form("")) -> dict[str, Any]:
+    if confirm != backup.CONFIRM:
+        raise HTTPException(400, f'digite {backup.CONFIRM} para confirmar')
+    try:
+        return backup.restore(await file.read())
+    except Exception as e:
+        raise HTTPException(400, f"não deu para restaurar: {e}") from e
+
+
+@app.get("/api/sonde/recovery")
+def sonde_recovery() -> list[dict[str, Any]]:
+    """Sondas descendo ou no chão, com o ponto de pouso previsto, para ir buscar."""
+    out = []
+    for o in obs.objects("sonde", since=time.time() - 6 * 3600):
+        d = o.get("data") or {}
+        if not d.get("descending") and (d.get("vel_v") or 0) > -1:
+            continue
+        out.append({"key": o["key"], "lat": o.get("lat"), "lon": o.get("lon"), "alt": o.get("alt"),
+                    "last_ts": o.get("last_ts"), "pred_lat": d.get("pred_lat"), "pred_lon": d.get("pred_lon"),
+                    "pred_seconds": d.get("pred_seconds")})
+    return out
+
+
+@app.get("/api/receivers")
+def receivers_get() -> dict[str, Any]:
+    return receivers.view()
+
+
+@app.put("/api/receivers")
+async def receivers_put(body: ReceiversIn) -> dict[str, Any]:
+    err = receivers.save([i.model_dump() for i in body.items])
+    return {"ok": not err, "error": err or None} | receivers.view()
+
+
+@app.post("/api/receivers/{serial}/restart")
+async def receivers_restart(serial: str) -> dict[str, Any]:
+    if not await receivers.retry(serial):
+        raise HTTPException(404, "receptor sem modo fixo")
+    return {"ok": True}
+
+
+class FeedersIn(BaseModel):
+    station: dict[str, Any] = {}
+    items: dict[str, dict[str, Any]] = {}
+
+
+def _sees_keys(request: Request) -> bool:
+    return not auth.auth_required() or auth.role_from_request(request) == "admin"
+
+
+@app.get("/api/feeders")
+def feeders_get(request: Request) -> dict[str, Any]:
+    return feeders.view(_sees_keys(request))
+
+
+@app.put("/api/feeders")
+async def feeders_put(body: FeedersIn, request: Request) -> dict[str, Any]:
+    before = {m: feeders.fingerprint(m) for m in feeders.DECODER_FEEDERS}
+    try:
+        err = feeders.save(body.station, body.items)
+    except (TypeError, ValueError):
+        err = "altitude da antena fora do intervalo"
+    if not err:
+        receivers.feeders_changed(before)
+    return {"ok": not err, "error": err or None} | feeders.view(_sees_keys(request))
+
+
+@app.post("/api/feeders/{feeder_id}/restart")
+async def feeders_restart(feeder_id: str) -> dict[str, Any]:
+    if not await asyncio.to_thread(feeders.restart, feeder_id):
+        raise HTTPException(404, "feeder sem container próprio")
+    return {"ok": True}
+
+
 @app.get("/api/diagnostics")
 async def diagnostics() -> dict[str, Any]:
     return health.diagnostics()
@@ -214,6 +413,8 @@ class NoiseRequest(BaseModel):
 
 @app.post("/api/diagnostics/noise")
 async def diagnostics_noise(body: NoiseRequest) -> dict[str, Any]:
+    if not sdr.has_main():
+        raise HTTPException(409, sdr.NO_MAIN)
     flightlog.log_event("mode", f"noise-floor ({body.antenna_label or 'sem rótulo'})")
     return await health.measure_noise(body.antenna_label, body.gain)
 
@@ -236,12 +437,22 @@ async def set_mode(body: ModeRequest) -> dict[str, Any]:
         or body.mode != sdr.state.mode or body.mode not in ("fm", "airband")
     ):
         raise HTTPException(409, "scanner")
+    # modo com receptor próprio: ajusta aquele. FM e airband só se não há um principal para sintonizar à mão
+    mode = body.mode.lower().strip()
+    if mode in receivers.FIXED and sdr.runtime_for(mode) and (mode not in ("fm", "airband") or not sdr.has_main()):
+        ok, err = receivers.update_fixed(mode, body.freq_mhz, body.gain, body.freqs, body.rate, body.bias)
+        rt = sdr.runtime_for(mode)
+        return {"ok": ok, "error": err or None, "receiver": rt.serial if rt else None, "status": sdr.status()}
+    if mode in schedule.SAT_KINDS and sdr.runtime_for("sat"):
+        schedule.sat_job.clear()
+        ok, err = await modes.apply(mode, body.freq_mhz, body.gain, None, {"sat": body.sat, "duration": body.duration})
+        return {"ok": ok, "error": err or None, "status": sdr.status()}
     had_job = bool(schedule.job)
     schedule.on_manual_mode_change(body.mode)  # se a agenda tinha tarefa, suprime até o fim da janela
     if had_job:
         await rec.stop()
     ok, err = await modes.apply(body.mode, body.freq_mhz, body.gain, body.freqs,
-                                {"sat": body.sat, "duration": body.duration})
+                                {"sat": body.sat, "duration": body.duration, "rate": body.rate, "bias": body.bias})
     return {"ok": ok, "error": err or None, "status": sdr.status()}
 
 
@@ -299,7 +510,7 @@ def overview() -> dict[str, Any]:
     return {
         "log": flightlog.stats(), "recent": flightlog.query(None, None, None, 12, 0)["items"],
         "events": flightlog.events(8), "dl": datalink.stats(),
-        "dec": {src: obs.stats(src) for src in ("ais", "aprs", "ism", "sonde")},
+        "dec": {src: obs.stats(src) for src in obs.SOURCES},
     }
 
 
@@ -424,8 +635,9 @@ async def start_range(reset: bool = True) -> dict[str, Any]:
     """Liga ADS-B e (opcional) zera o estudo — ideal ao mudar de local."""
     if reset:
         range_study.study.reset()
-    await sdr.start_adsb()
-    flightlog.log_event("mode", "adsb (range/start)")
+    ok, err = await modes.apply("adsb", origin="range/start")
+    if not ok:
+        raise HTTPException(409, err)
     return {"ok": True, "status": sdr.status(), "range": range_study.study.summary()}
 
 
@@ -568,7 +780,7 @@ async def datalink_raw(msg_id: int) -> Any:
     return {"raw": await asyncio.to_thread(datalink.raw, msg_id)}
 
 
-OBS_SOURCES = ("ais", "ism", "aprs", "sonde")
+OBS_SOURCES = obs.SOURCES
 
 
 def _src(source: str) -> str:
@@ -806,7 +1018,7 @@ async def schedule_timeline(hours: float = 48.0) -> dict[str, Any]:
     return {
         "hours": hours,
         "segments": segments,
-        "conflicts": schedule.overlaps(segments),
+        "conflicts": schedule.overlaps(segments, sat_apart=bool(sdr.runtime_for("sat"))),
         "dual": sdr.dual(),
         "agenda": schedule.agenda_status() | {"tle_fetched": sats.agenda_status().get("tle_fetched")},
         "entries": schedule.list_entries(),
@@ -822,7 +1034,7 @@ async def schedule_preview(body: ScheduleEntryIn) -> list[dict[str, Any]]:
     conflicts = []
     for seg in new:
         possible = [s for s in current["segments"] if s["start"] < seg.end and s["end"] > seg.start]
-        conflicts.extend(c for c in schedule.overlaps([seg.to_dict(), *possible]) if c["preview"])
+        conflicts.extend(c for c in schedule.overlaps([seg.to_dict(), *possible], sat_apart=bool(sdr.runtime_for("sat"))) if c["preview"])
     return conflicts
 
 
@@ -951,8 +1163,8 @@ async def rec_delete(name: str) -> dict[str, Any]:
 
 
 @app.websocket("/api/ws/audio")
-async def ws_audio(ws: WebSocket) -> None:
-    """PCM s16le mono. Primeiro um JSON `hello` com o sample rate, depois bytes.
+async def ws_audio(ws: WebSocket, rx: str = "") -> None:
+    """PCM s16le mono, do receptor principal ou do dedicado de serial `rx`. Primeiro um JSON `hello` com o sample rate, depois bytes.
 
     Cada conexão tem a própria fila. Uma tarefa separada só escuta o cliente: quando ele fecha (ou manda
     "bye"), o envio para. Antes a desconexão era engolida e o servidor seguia enviando até estourar.
@@ -961,9 +1173,13 @@ async def ws_audio(ws: WebSocket) -> None:
         role = await auth.reject_ws_if_unauthorized(ws)
         if role is None:
             return
+    rt = sdr.dedicated.get(rx) if rx else sdr.state
     await ws.accept()
+    if rt is None:
+        await ws.close()
+        return
     q: asyncio.Queue = asyncio.Queue(maxsize=64)
-    sdr.state.audio_queues.add(q)
+    rt.audio_queues.add(q)
     closed = asyncio.Event()
 
     async def watch_client() -> None:
@@ -978,8 +1194,8 @@ async def ws_audio(ws: WebSocket) -> None:
 
     watcher = asyncio.create_task(watch_client())
     try:
-        rate = int(sdr.state.params.get("sample_rate") or 48000)
-        await ws.send_json({"type": "hello", "sample_rate": rate, "mode": sdr.state.mode})
+        rate = int(rt.params.get("sample_rate") or (12000 if rt.role == "airband" else 48000))
+        await ws.send_json({"type": "hello", "sample_rate": rate, "mode": rt.mode})
         while not closed.is_set():
             try:
                 chunk = await asyncio.wait_for(q.get(), timeout=0.5)
@@ -989,7 +1205,7 @@ async def ws_audio(ws: WebSocket) -> None:
     except (WebSocketDisconnect, RuntimeError):
         pass  # cliente saiu no meio de um envio
     finally:
-        sdr.state.audio_queues.discard(q)
+        rt.audio_queues.discard(q)
         watcher.cancel()
 
 

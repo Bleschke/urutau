@@ -95,6 +95,11 @@ def decide(now: float, st: Settings, *, mode: str, phase: str | None, started: f
     return "noop", None, 0.0  # qualquer outro modo: em pausa
 
 
+def _apart() -> bool:
+    """ADS-B e ACARS cada um no seu receptor: não há o que alternar."""
+    return sdr.dual() or sdr.runtime_for("acars") is not None
+
+
 def owns_acars() -> bool:
     """O ACARS em curso foi iniciado pelo ciclo? (a agenda pode tomar o dongle de volta)"""
     return state["phase"] == "acars" and sdr.state.mode == "acars"
@@ -123,7 +128,7 @@ async def tick() -> None:
     if st.enabled and mode == "adsb" and phase == "adsb" and now - started >= st.adsb_s:
         strong = await _strong_now(cfg, st.min_rssi)
     action, new_phase, new_started = decide(
-        now, st, mode=mode, phase=phase, started=started, dual=sdr.dual(),
+        now, st, mode=mode, phase=phase, started=started, dual=_apart(),
         job_active=bool(schedule.job), strong=strong)
     state["phase"], state["started"] = new_phase, new_started
     if action == "to_acars":
@@ -155,7 +160,7 @@ def status() -> dict[str, Any]:
     phase = state["phase"]
     if not st.enabled:
         run = "off"
-    elif sdr.dual():
+    elif _apart():
         run = "dual"
     elif phase in ("adsb", "acars"):
         run = phase
@@ -170,7 +175,7 @@ def status() -> dict[str, Any]:
         "enabled": st.enabled, "run": run, "seconds_left": None if left is None else round(left),
         "adsb_s": st.adsb_s, "acars_s": st.acars_s, "min_rssi": st.min_rssi,
         "cycles": state["cycles"], "restart_s": state["restart_s"], "last_msgs": state["last_msgs"],
-        "last_error": state["last_error"], "dual": sdr.dual(),
+        "last_error": state["last_error"], "dual": _apart(),
     }
 
 
