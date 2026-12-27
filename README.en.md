@@ -94,7 +94,7 @@ APRS is the radio amateur network for positions, weather data and short messages
 
 #### Radiosondes
 
-Radiosondes are weather balloons launched twice a day, around 00Z and 12Z, that transmit position, altitude, temperature, humidity and pressure until they burst above 30 km. Urutau runs [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx) in its own container and maps each sonde with its trajectory. The [schedule](#schedule) can start the search automatically during launch windows; if a satellite pass overlaps, the satellite preempts the sonde and the sonde resumes afterwards. Public upload to SondeHub stays off.
+Radiosondes are weather balloons launched twice a day, around 00Z and 12Z, that transmit position, altitude, temperature, humidity and pressure until they burst above 30 km. Urutau runs [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx) in its own container and maps each sonde with its trajectory. The [schedule](#schedule) can start the search automatically during launch windows; if a satellite pass overlaps, the satellite preempts the sonde and the sonde resumes afterwards. Upload to SondeHub is optional (see [Feeders](#feeders)).
 
 #### ISM sensors (433 MHz)
 
@@ -206,6 +206,28 @@ The interface is available in Portuguese (default), English, Spanish, French and
 
 macOS is not supported: Docker on macOS gives containers no access to USB devices.
 
+## Several SDRs
+
+The **Receivers** tab gives each connected RTL-SDR a job: ADS-B, AIS, ACARS, VDL2, APRS, radiosondes, ISM, FM, airband or satellites. They all run at the same time. The **main** receiver still changes mode from the panel, runs the spectrum and serves the schedule; with one receiver on **satellites**, Meteor and SSTV passes are recorded there without interrupting anything else. A mode that stops is restarted by itself.
+
+Each SDR needs its own serial, ideally with letters in it. With one plugged in at a time and the mode on **Release dongle**:
+
+```bash
+docker exec -it urutau-api rtl_eeprom -d 0 -s SDR-1   # then unplug the SDR and plug it back in
+```
+
+Serials such as `00000002` work, but some decoders read them as a position in the list; the API corrects this when it starts each one. Use a powered USB hub. Tested with up to 8 simulated SDRs; with 4 or more, run `./scripts/usb-memory.sh` to raise the memory Linux sets aside for USB (the installer does this). The **UAT 978 MHz** job (used only in the US) runs [dump978](https://github.com/sdr-enthusiasts/docker-dump978) in its own container; its aircraft appear on the same map as the 1090 MHz ones. It needs another receiver on ADS-B.
+
+**Satellites that are always on.** The **Satcom** tab, under Decoders, covers Inmarsat-C (SafetyNET notices), Inmarsat Aero (ACARS), Orbcomm (satellite positions), GOES HRIT (images and bulletins) and Iridium (satellite positions and ACARS). Each service can have its own SDR in the Receivers tab. Inmarsat and Iridium need an L-band antenna with an LNA; GOES needs a dish and a filtered LNA. The bias tee stays off until you tick it. Private messages, voice, pager messages and phone positions are not stored. Iridium uses [iridium-sniffer](https://github.com/alphafox02/iridium-sniffer), compiled on your computer only if you put `IRIDIUM=1` in `.env`. Tested with synthetic signals and simulated SDRs, not with real antennas. Rules on reception differ by country.
+
+**More decoders.** Beyond satcom, the station includes: **DAPNET** (amateur paging, POCSAG); **Two-tone** (fire/EMS dispatch — which agency and when, with optional audio recording, off by default); **406 MHz emergency beacons** (COSPAS-SARSAT: type, country, 15 Hex ID and approximate position — it does not identify the owner and is not a search-and-rescue system); **WEFAX** (HF radiofax, via direct sampling, an upconverter or SSB-receiver audio); the geostationary **GK-2A** (Korea) and **Elektro-L** (Russia) alongside GOES in the Satcom tab; radiosonde **landing prediction**; and **Drone Remote ID** (ASTM F3411, over Wi-Fi/Bluetooth or an external receiver via UDP, no dongle). There is also **backup and restore** of the configuration and databases, under Data.
+
+If you set `URUTAU_ADSB_SERIAL` and `URUTAU_SDR_SERIAL` in `.env`, nothing changes until you save the tab.
+
+## Feeders
+
+The **Feeders** tab sends what the station receives, if you want it to: Flightradar24, FlightAware, AirNav Radar, Plane Finder, OpenSky, adsb.lol, adsb.fi, airplanes.live, ADSBexchange, Planespotters and TheAirTraffic (aircraft); SondeHub (radiosondes); aiscatcher.org and any UDP destination, such as MarineTraffic (ships); Airframes.io (ACARS and VDL2); APRS-IS (receive-only gateway, with a ham callsign and passcode). Everything starts off. Keys stay in `/data/feeders.json`, on your machine only.
+
 ## Installation
 
 ### Linux and Raspberry Pi
@@ -283,6 +305,7 @@ The panel only connects to the internet to obtain information that cannot be pro
 | Offline map (optional) | local PMTiles file under `/data/maps/` | none |
 | Aircraft registration and type | database shipped with tar1090 | prefix of the aircraft code |
 | Aircraft photo, when one is selected | planespotters.net | aircraft code and registration |
+| Feeders you turn on | each network you choose | what that mode receives, the station name and your IP; the antenna position for MLAT, SondeHub, AirNav Radar, Plane Finder and OpenSky, and for APRS-IS if you fill in the map text |
 | New-version notice (optional) | GitHub Releases | if `update_check` is on in Settings → Data, checks once a day; User-Agent `urutau-update-check`; never updates by itself |
 
 The HTML range report embeds Leaflet; it does not fetch a library from a CDN. For an offline map, generate a PMTiles extract (ODbL licence / OpenStreetMap and Protomaps attribution) and place the file in `/data/maps/` on the API volume:

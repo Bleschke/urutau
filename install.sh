@@ -51,6 +51,9 @@ msg dual_ok "ADS-B no serial %s · decodificadores no %s" "ADS-B on serial %s ·
 msg dual_same "dois V4 com o mesmo serial de fábrica: use rtl_eeprom -d 0 -s 00000002 com um plugado por vez" "two V4s with the same factory serial: use rtl_eeprom -d 0 -s 00000002 with one plugged in at a time" "dos V4 con el mismo serial de fábrica: usa rtl_eeprom -d 0 -s 00000002 con uno enchufado cada vez" "deux V4 avec le même serial d’usine : rtl_eeprom -d 0 -s 00000002 avec un seul branché à la fois" "два V4 с одним заводским serial: rtl_eeprom -d 0 -s 00000002 с одним подключённым"
 msg not_found "nenhum dongle RTL-SDR conectado agora. Dá para instalar e conectar depois." "no RTL-SDR dongle plugged in right now. You can install now and plug it in later." "ningún dongle RTL-SDR conectado ahora. Puedes instalar y conectarlo después." "aucun dongle RTL-SDR branché pour l’instant. Vous pouvez installer maintenant et le brancher ensuite." "донгл RTL-SDR сейчас не подключён. Можно установить сейчас и подключить позже."
 msg dvb "o driver de TV digital do kernel (dvb_usb_rtl28xxu) está carregado e disputa o dongle." "the kernel’s digital TV driver (dvb_usb_rtl28xxu) is loaded and competes for the dongle." "el driver de TV digital del kernel (dvb_usb_rtl28xxu) está cargado y compite por el dongle." "le pilote TV numérique du noyau (dvb_usb_rtl28xxu) est chargé et accapare le dongle." "загружен драйвер цифрового ТВ ядра (dvb_usb_rtl28xxu), он перехватывает донгл."
+msg usbmem_ask "%s SDRs e só %s MB de memória USB no kernel: aumentar para 128 MB? (sudo)" "%s SDRs and only %s MB of kernel USB memory: raise it to 128 MB? (sudo)" "%s SDR y solo %s MB de memoria USB en el kernel: ¿ampliar a 128 MB? (sudo)" "%s SDR et seulement %s Mo de mémoire USB dans le noyau : passer à 128 Mo ? (sudo)" "SDR: %s, памяти ядра для USB только %s МБ. Увеличить до 128 МБ? (sudo)"
+msg usbmem_ok "memória USB em 128 MB" "USB memory set to 128 MB" "memoria USB en 128 MB" "mémoire USB à 128 Mo" "память USB: 128 МБ"
+msg usbmem_fail "não deu para mudar; rode depois: ./scripts/usb-memory.sh" "could not change it; run later: ./scripts/usb-memory.sh" "no se pudo cambiar; ejecuta después: ./scripts/usb-memory.sh" "modification impossible ; lancez plus tard : ./scripts/usb-memory.sh" "не удалось изменить; выполните позже: ./scripts/usb-memory.sh"
 msg dvb_fix "A correção é bloquear o módulo: cria %s e o descarrega agora. Precisa de sudo." "The fix is to blacklist the module: it creates %s and unloads it now. Requires sudo." "La solución es bloquear el módulo: crea %s y lo descarga ahora. Requiere sudo." "La solution est de bloquer le module : crée %s et le décharge maintenant. Nécessite sudo." "Решение — запретить модуль: создаётся %s, модуль выгружается сейчас. Нужен sudo."
 msg dvb_ask "Bloquear o driver de TV?" "Blacklist the TV driver?" "¿Bloquear el driver de TV?" "Bloquer le pilote TV ?" "Запретить драйвер ТВ?"
 msg dvb_unload "não foi possível descarregar agora; desconecte e reconecte o dongle (ou reinicie)." "could not unload it now; unplug and replug the dongle (or reboot)." "no se pudo descargar ahora; desconecta y vuelve a conectar el dongle (o reinicia)." "impossible de le décharger maintenant ; débranchez et rebranchez le dongle (ou redémarrez)." "не удалось выгрузить сейчас; переподключите донгл (или перезагрузитесь)."
@@ -194,6 +197,14 @@ if lsmod 2>/dev/null | grep -q '^dvb_usb_rtl28xxu'; then
   fi
 else
   ok "$(m dvb_ok)"
+fi
+
+# muitos dongles esgotam os 16 MB que o kernel reserva para o USB inteiro
+USBMB=$(cat /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || echo 0)
+if [[ "$found" -ge 4 && "$USBMB" != 0 && "$USBMB" -lt 128 ]]; then
+  if yesno "$(m usbmem_ask "$found" "$USBMB")" "s"; then
+    if ./scripts/usb-memory.sh >/dev/null; then ok "$(m usbmem_ok)"; else warn "$(m usbmem_fail)"; fi
+  fi
 fi
 
 # ---------- 3. Localização ----------

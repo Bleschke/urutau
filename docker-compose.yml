@@ -43,7 +43,7 @@ services:
       # o estudo de alcance vive no painel (suavizado); o contorno nativo do tar1090 fica desligado
       - TAR1090_ENABLE_ACTUALRANGE=false
       - UPDATE_TAR1090=true
-      # nenhum feeder: os dados de ADS-B não saem desta máquina
+      # nenhum feeder por padrão; a aba Feeders do painel recria este container com as redes escolhidas
       - ULTRAFEEDER_CONFIG=
 
   api:

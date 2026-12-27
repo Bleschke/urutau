@@ -1,0 +1,14 @@
+# Usa o código desta pasta no lugar das imagens publicadas (o Compose lê este arquivo sozinho).
+# Para voltar às imagens oficiais, apague-o e rode: docker compose pull && docker compose up -d
+services:
+  api:
+    image: urutau-api:local
+    pull_policy: build
+    build:
+      context: ./api
+      dockerfile: Dockerfile.local
+      args:
+        IRIDIUM: ${IRIDIUM:-0}
+  web:
+    image: urutau-web:local
+    pull_policy: build

@@ -4,6 +4,42 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 
 ## [Não lançado]
 
+### Mais decodificadores e utilidades
+
+- DAPNET: paging de radioamador (POCSAG) na subaba própria, com os RICs resolvidos para indicativos e rubricas.
+- Two-tone (Quick Call II): detecta o despacho de bombeiros/SAMU — qual corporação e quando; gravação do áudio do despacho opcional, desligada por padrão.
+- Balizas de emergência 406 MHz (COSPAS-SARSAT): tipo, país, 15 Hex ID, teste/ativação e posição aproximada. Não identifica o dono (cadastro restrito) e não substitui o serviço de busca e salvamento.
+- WEFAX / radiofax HF: cartas meteorológicas, de um RTL-SDR em amostragem direta, upconverter ou áudio de um receptor SSB (ex.: X6100).
+- Satélites geoestacionários de imagem GK-2A (Coreia) e Elektro-L (Rússia), ao lado do GOES, na subaba Satcom.
+- Previsão de pouso das radiossondas no mapa, com tempo estimado, para recuperação.
+- Drone Remote ID (ASTM F3411): posição do drone e do operador no mapa, por Wi-Fi/Bluetooth ou por um receptor externo via UDP. Não usa dongle.
+- Backup e restauração: um .zip com a configuração e os bancos dos decodificadores.
+
+### Vários receptores ao mesmo tempo
+
+- Aba Receptores: uma função para cada RTL-SDR (ADS-B, AIS, ACARS, VDL2, APRS, radiossondas, ISM, FM, banda aeronáutica, satélites), todos rodando juntos. Um deles é o principal, com o painel, o espectro e a agenda. Os fixos são religados se caírem ou se o dongle voltar ao USB.
+- Até 8 SDRs: o instalador e `scripts/usb-memory.sh` aumentam a memória do kernel para USB, e a aba avisa quando ela é pouca.
+- Com um receptor para satélites, Meteor e SSTV são gravados sem interromper o principal.
+- Trocar o SDR do ADS-B pelo painel recria o ultrafeeder com o serial novo, sem editar o `.env`.
+- Correção: `rtl_fm`, `rtl_power` e `acarsdec` liam seriais como `00000002` como posição na lista e podiam abrir outro dongle. A recuperação USB tinha o mesmo problema com o `rtl_eeprom`.
+
+### UAT 978 MHz e gateway APRS-IS
+
+- Função UAT na aba Receptores: dump978 em container próprio, com os aviões de 978 MHz no mesmo mapa, registro e feeders.
+- Gateway APRS-IS só de recepção na aba Feeders, com conferência do passcode e posição no mapa opcional.
+
+### Satcom
+
+- Subaba Satcom com Inmarsat-C, Inmarsat Aero, Orbcomm, GOES HRIT e Iridium, cada um também como função de receptor. O ACARS do Aero e do Iridium entra em Datalink.
+- Inmarsat: uma gravação curta mede o erro do cristal antes de cada tentativa, e o desvio que funcionou fica guardado.
+- Bias tee por receptor, desligado por padrão. Imagens do GOES com limite de tempo (48 h) e de espaço (5 GB).
+- Iridium é opcional: `IRIDIUM=1` no `.env` compila o iridium-sniffer na sua máquina.
+- Voz, pager, posição de telefones e mensagens particulares não são gravadas.
+
+### Feeders
+
+- Aba Feeders, com tudo desligado por padrão: Flightradar24, FlightAware, AirNav Radar, Plane Finder, OpenSky, seis redes ADS-B abertas, SondeHub, aiscatcher.org, destinos UDP de AIS e Airframes.io.
+
 ## [0.24.0] - 2026-12-19
 
 ### Primeiros passos e estação virtual
