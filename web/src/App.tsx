@@ -30,7 +30,7 @@ import { Icon, type IconName } from './Icon'
 import { BandDial } from './BandDial'
 import type { StationId } from './BandDial'
 import { fmtBytes } from './decoderUtil'
-import { fmtDate, fmtNum, LANGS, markApi, t, tApi, tn, useLang } from './i18n'
+import { fmtDate, fmtNum, hasStoredLang, LANGS, markApi, t, tApi, tn, useLang } from './i18n'
 import type { Lang } from './i18n'
 import { Login } from './Login'
 import { useAuth } from './useAuth'
@@ -145,10 +145,18 @@ function readTheme(): ThemeMode {
 
 export default function App() {
   const { lang, setLang } = useLang()
+  const langDefaulted = useRef(false)
   const { ready: authReady, authRequired, role, canControl, logout } = useAuth()
   const [theme, setTheme] = useState<ThemeMode>(readTheme)
   const [status, setStatus] = useState<StationStatus | null>(null)
   const [config, setConfig] = useState<StationConfig | null>(null)
+  // aplica o idioma padrão do servidor em quem ainda não escolheu um neste navegador (sem gravar a escolha)
+  useEffect(() => {
+    const d = config?.default_lang
+    if (langDefaulted.current || !d) return
+    langDefaulted.current = true
+    if (!hasStoredLang() && LANGS.some((l) => l.id === d) && d !== lang) setLang(d as Lang, false)
+  }, [config?.default_lang, lang, setLang])
   const [markers, setMarkers] = useState<Marker[]>([])
   const [spectrum, setSpectrum] = useState<SpectrumPoint[]>([])
   const [busy, setBusy] = useState(false)
@@ -1530,6 +1538,20 @@ export default function App() {
               {t(
                 'No OpenStreetMap ou no Google Maps, clique com o botão direito sobre o local da antena e copie as coordenadas. Três casas decimais (~100 m) bastam. O mapa do tar1090 lê a posição do arquivo .env (READSB_LAT/LON).',
               )}
+            </p>
+            <label>
+              {t('Idioma padrão')}
+              <select
+                value={config?.default_lang ?? 'pt'}
+                onChange={(e) => setConfig((c) => (c ? { ...c, default_lang: e.target.value } : c))}
+              >
+                {LANGS.map((l) => (
+                  <option key={l.id} value={l.id}>{l.name}</option>
+                ))}
+              </select>
+            </label>
+            <p className="hint config-wide">
+              {t('O idioma com que o painel abre para quem ainda não escolheu um no próprio navegador. Cada um pode trocar no seletor do topo.')}
             </p>
             <label>
               {t('URL do tar1090 (link)')}

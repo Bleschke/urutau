@@ -1209,6 +1209,8 @@ const d: Dict = {
   "ID": "ID",
   "Operador": "Operador",
   "Nenhum drone nas últimas 6 h": "Ningún dron en las últimas 6 h",
+  "Idioma padrão": "Idioma predeterminado",
+  "O idioma com que o painel abre para quem ainda não escolheu um no próprio navegador. Cada um pode trocar no seletor do topo.": "El idioma con que se abre el panel para quien aún no ha elegido uno en su propio navegador. Cada uno puede cambiarlo en el selector de arriba.",
 }
 
 export default d

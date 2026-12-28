@@ -95,6 +95,18 @@ export function tApi(msg: string): string {
 export const locale = () => LOCALE[current]
 export const lang = () => current
 
+/** Se este navegador já tem uma escolha explícita de idioma (?lang= ou guardada). */
+export function hasStoredLang(): boolean {
+  const ok = (v: unknown): v is Lang => LANGS.some((l) => l.id === v)
+  try {
+    if (ok(new URLSearchParams(location.search).get('lang'))) return true
+    if (ok(localStorage.getItem(STORE_KEY))) return true
+  } catch {
+    /* sem storage */
+  }
+  return false
+}
+
 export function fmtNum(v: number, digits?: number, opts?: Intl.NumberFormatOptions): string {
   if (!Number.isFinite(v)) return '—'
   const o: Intl.NumberFormatOptions =
@@ -106,6 +118,6 @@ export function fmtDate(tsSeconds: number, opts: Intl.DateTimeFormatOptions): st
   return new Date(tsSeconds * 1000).toLocaleString(LOCALE[current], opts)
 }
 
-export const LangCtx = createContext<{ lang: Lang; setLang: (l: Lang) => void }>({ lang: current, setLang: () => {} })
+export const LangCtx = createContext<{ lang: Lang; setLang: (l: Lang, persist?: boolean) => void }>({ lang: current, setLang: () => {} })
 
 export const useLang = () => useContext(LangCtx)

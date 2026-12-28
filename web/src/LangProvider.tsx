@@ -12,21 +12,19 @@ export function LangProvider({ children }: { children: ReactNode }) {
   const [l, setL] = useState<Lang>(currentLang())
   useEffect(() => {
     document.documentElement.lang = locale()
-    try {
-      localStorage.setItem(STORE_KEY, l)
-    } catch {
-      /* sem storage */
-    }
   }, [l])
   const value = useMemo(
     () => ({
       lang: l,
-      setLang: async (n: Lang) => {
+      setLang: async (n: Lang, persist = true) => {
         requested.current = n
         try { await loadLanguage(n) } catch { return }
         if (requested.current !== n) return
         setCurrentLang(n) // antes do próximo render, para os filhos já traduzirem
         setL(n)
+        if (persist) {
+          try { localStorage.setItem(STORE_KEY, n) } catch { /* sem storage */ }
+        }
       },
     }),
     [l],

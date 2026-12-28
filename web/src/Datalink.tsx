@@ -65,8 +65,9 @@ export function Datalink({ status, busy, visible, run }: Props) {
   const lastId = useRef(0)
   const cfgLoaded = useRef(false)
 
-  const mode = status?.mode
   const running = isOn(status, 'acars', 'vdl2')
+  // o modo do datalink em uso (chave válida de INFO), não o modo do dongle principal
+  const mode: Source = isOn(status, 'vdl2') ? 'vdl2' : 'acars'
   const live = visible || running
 
   // como no resto do painel: a config só preenche os campos na primeira carga
@@ -200,7 +201,7 @@ export function Datalink({ status, busy, visible, run }: Props) {
           <button className="primary" disabled={locked || tooWide || !freqs.length} onClick={start}>
             <Icon name="play" /> {isOn(status, source) ? t('Reiniciar {x}', { x: t(INFO[source].title) }) : t('Decodificar {x}', { x: t(INFO[source].title) })}
           </button>
-          {(mode === 'acars' || mode === 'vdl2') && (
+          {running && (
             <button disabled={locked} onClick={() => run('adsb', {})}>
               <Icon name="stop" /> {t('Parar e voltar ao ADS-B')}
             </button>

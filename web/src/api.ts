@@ -77,6 +77,7 @@ export type StationConfig = {
   spectrum_bin_khz: number
   spectrum_gain: number
   tar1090_public: string
+  default_lang?: string
   adsb_url?: string
   acars_freqs?: number[]
   vdl2_freqs?: number[]
