@@ -29,6 +29,7 @@ from . import (
     export,
     feeders,
     flightlog,
+    gnss,
     health,
     modes,
     obs,
@@ -74,6 +75,7 @@ async def lifespan(_app: FastAPI):
     igate = asyncio.create_task(aprsis.loop())
     goes_clean = asyncio.create_task(satcom.loop())
     rid = asyncio.create_task(remoteid.ble_loop())
+    gnss_loop = asyncio.create_task(gnss.loop())
     yield
     restore.cancel()
     guard.cancel()
@@ -86,6 +88,7 @@ async def lifespan(_app: FastAPI):
     igate.cancel()
     goes_clean.cancel()
     rid.cancel()
+    gnss_loop.cancel()
     satcom.close()
     remoteid.close()
     await rec.stop()
@@ -226,6 +229,8 @@ class ConfigIn(BaseModel):
     remoteid_enabled: bool | None = None
     remoteid_ble: bool | None = None
     default_lang: str | None = None
+    gnss_thresh: int | None = None
+    gnss_min_alt_ft: int | None = None
     tiles_max_mb: float | None = None
     adsb_serial: str | None = None
     sdr_serial: str | None = None
@@ -313,8 +318,20 @@ def wefax_file(rel: str) -> Any:
     return FileResponse(p, media_type="image/png")
 
 
+@app.get("/api/gnss")
+def gnss_get(
+    hours: float = Query(24.0, ge=1, le=720),
+    min_aircraft: int = Query(3, ge=1, le=50),
+) -> dict[str, Any]:
+    """Zonas prováveis de interferência de GNSS, derivadas do NIC/NACp do ADS-B."""
+    return gnss.cells(hours=hours, min_aircraft=min_aircraft)
+
+
 @app.get("/api/backup")
-def backup_get() -> Any:
+def backup_get(request: Request) -> Any:
+    # O backup embute config + bancos de dados; restringe ao admin.
+    if not _sees_keys(request):
+        raise HTTPException(403, "somente admin")
     return Response(backup.make(), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="urutau-backup.zip"'})
 

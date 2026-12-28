@@ -103,7 +103,9 @@ def test_middleware_auth_desligada():
     assert client.post("/api/mode").status_code == 200
     assert client.get("/api/auth/check").status_code == 204
     me = client.get("/api/auth/me").json()
-    assert me == {"auth_required": False, "role": None}
+    assert me["auth_required"] is False
+    assert me["role"] is None
+    assert me["default_lang"]  # viaja na rota aberta para a tela de login se traduzir
 
 
 def test_middleware_matriz(monkeypatch):

@@ -120,6 +120,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "remoteid_enabled": False,
     "remoteid_ble": False,
     "default_lang": "pt",  # idioma que o painel abre para quem ainda não escolheu um no navegador
+    "gnss_thresh": 7,       # NIC/NACp abaixo disto = navegação degradada (jamming/spoofing provável)
+    "gnss_min_alt_ft": 10000,  # só conta aeronaves em cruzeiro acima desta altitude
     "goes_keep_h": 48,
     "goes_max_gb": 5.0,
     "rec_max_gb": 2.0,  # gravações em /data/rec; apaga as mais antigas ao estourar

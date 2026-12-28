@@ -122,7 +122,17 @@ def login(password: str) -> Role | None:
     return None
 
 
-def set_session_cookie(response: Response, token: str) -> None:
+def is_https(request: Request) -> bool:
+    """HTTPS direto ou via proxy reverso (nginx manda X-Forwarded-Proto)."""
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if proto:
+        return proto == "https"
+    return request.url.scheme == "https"
+
+
+def set_session_cookie(response: Response, token: str, secure: bool = False) -> None:
+    # Secure só quando o painel está em HTTPS: senão o navegador descartaria o
+    # cookie num painel em HTTP (caso LAN comum).
     response.set_cookie(
         COOKIE,
         token,
@@ -130,7 +140,7 @@ def set_session_cookie(response: Response, token: str) -> None:
         httponly=True,
         samesite="lax",
         path="/",
-        secure=False,
+        secure=secure,
     )
 
 
@@ -230,7 +240,7 @@ async def auth_login(body: LoginIn, request: Request, response: Response) -> dic
         await asyncio.sleep(0.5)
         raise HTTPException(401, "senha incorreta")
     clear_fails(ip)
-    set_session_cookie(response, issue_token(role))
+    set_session_cookie(response, issue_token(role), secure=is_https(request))
     return {"ok": True, "auth_required": True, "role": role}
 
 
@@ -240,13 +250,23 @@ async def auth_logout(response: Response) -> dict[str, Any]:
     return {"ok": True}
 
 
+def _default_lang() -> str:
+    try:
+        return str(store.load_config().get("default_lang") or "pt")
+    except Exception:
+        return "pt"
+
+
 @router.get("/me")
 async def auth_me(request: Request) -> dict[str, Any]:
     required = auth_required()
     role = role_from_request(request) if required else None
+    # default_lang viaja numa rota aberta para a tela de login poder se traduzir
+    # antes de haver sessão (a /api/config exige autenticação).
+    lang = _default_lang()
     if not required:
-        return {"auth_required": False, "role": None}
-    return {"auth_required": True, "role": role}
+        return {"auth_required": False, "role": None, "default_lang": lang}
+    return {"auth_required": True, "role": role, "default_lang": lang}
 
 
 @router.get("/check")
