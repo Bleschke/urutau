@@ -6,6 +6,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 
 ### Mais decodificadores e utilidades
 
+- GNSS: zonas prováveis de interferência (jamming/spoofing) derivadas da qualidade de posição (NIC/NACp) que as aeronaves transmitem por ADS-B — mapa por célula com a fração de aeronaves com navegação degradada, na técnica do gpsjam.org. Aba própria, com janela de 6 h/24 h/7 d e tabela das células mais afetadas.
+- Tela de login traduzida: quando há um idioma padrão definido, a tela de senha também abre nele (o default viaja numa rota aberta, já que a de configuração exige autenticação).
+- Segurança: cookie de sessão marcado como Secure quando o painel está em HTTPS (atrás de proxy reverso); o download do backup passou a exigir admin.
 - DAPNET: paging de radioamador (POCSAG) na subaba própria, com os RICs resolvidos para indicativos e rubricas.
 - Two-tone (Quick Call II): detecta o despacho de bombeiros/SAMU — qual corporação e quando; gravação do áudio do despacho opcional, desligada por padrão.
 - Balizas de emergência 406 MHz (COSPAS-SARSAT): tipo, país, 15 Hex ID, teste/ativação e posição aproximada. Não identifica o dono (cadastro restrito) e não substitui o serviço de busca e salvamento.
