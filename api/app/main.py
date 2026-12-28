@@ -225,6 +225,7 @@ class ConfigIn(BaseModel):
     wefax_ioc: int | None = None
     remoteid_enabled: bool | None = None
     remoteid_ble: bool | None = None
+    default_lang: str | None = None
     tiles_max_mb: float | None = None
     adsb_serial: str | None = None
     sdr_serial: str | None = None
