@@ -61,6 +61,7 @@ const Replay = lazy(() => import('./Replay').then(m => ({ default: m.Replay })))
 const Receivers = lazy(() => import('./Receivers').then(m => ({ default: m.Receivers })))
 const Feeders = lazy(() => import('./Feeders').then(m => ({ default: m.Feeders })))
 const Tower = lazy(() => import('./Tower').then(m => ({ default: m.Tower })))
+const Gnss = lazy(() => import('./Gnss').then(m => ({ default: m.Gnss })))
 
 const PRESETS_FM = [90.3, 94.1, 98.1, 99.3, 101.3, 103.3, 105.1]
 const PRESETS_AIR = [118.3, 119.0, 119.3, 119.35, 120.1, 120.75, 121.5, 122.8]
@@ -68,6 +69,7 @@ const PRESETS_AIR = [118.3, 119.0, 119.3, 119.35, 120.1, 120.75, 121.5, 122.8]
 const TABS: { id: string; label: string }[] = [
   { id: 'geral', label: markApi('Visão geral') },
   { id: 'adsb', label: 'ADS-B' },
+  { id: 'gnss', label: 'GNSS' },
   { id: 'torre', label: markApi('Torre') },
   { id: 'navios', label: markApi('Navios') },
   { id: 'radio', label: markApi('Rádio') },
@@ -1270,6 +1272,11 @@ export default function App() {
       <div className="tab-body tab-dec" hidden={tab !== 'remoteid'}>
         {visited.has('remoteid') && <Suspense fallback={<progress />}>
         <RemoteID status={status} visible={foreground && tab === 'remoteid'} center={center} flash={flash} />
+        </Suspense>}
+      </div>
+      <div className="tab-body" hidden={tab !== 'gnss'}>
+        {visited.has('gnss') && <Suspense fallback={<progress />}>
+        <Gnss visible={foreground && tab === 'gnss'} center={center} />
         </Suspense>}
       </div>
       <div className="tab-body tab-dec" hidden={tab !== 'satcom'}>

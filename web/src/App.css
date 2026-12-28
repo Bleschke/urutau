@@ -1888,6 +1888,30 @@ label.check {
 .dec-cards {
   margin-top: 14px;
 }
+.gnss-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 0.85rem;
+  color: var(--muted, #94a3b8);
+}
+.gnss-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.gnss-legend i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.gnss-params {
+  margin-top: 8px;
+  font-size: 0.82rem;
+}
 .row .dec-windows {
   flex: 0 1 260px;
   width: 260px;

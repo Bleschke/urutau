@@ -860,7 +860,18 @@ export type Diagnostics = {
 
 export type AuthRole = 'admin' | 'viewer' | null
 
-export type AuthMe = { auth_required: boolean; role: AuthRole }
+export type AuthMe = { auth_required: boolean; role: AuthRole; default_lang?: string }
+
+export type GnssCell = { lat: number; lon: number; total: number; bad: number; frac: number; last_ts: number }
+export type GnssData = {
+  cell_deg: number
+  hours: number
+  min_aircraft: number
+  thresh: number
+  min_alt_ft: number
+  cells: GnssCell[]
+  summary: { cells: number; degraded_cells: number; worst_frac: number; aircraft_samples: number }
+}
 
 /** Disparado quando qualquer fetch da API recebe 401 (sessão expirada ou sem cookie). */
 export class AuthRequiredError extends Error {
@@ -901,6 +912,8 @@ export const api = {
       body: JSON.stringify({ password }),
     }),
   authLogout: () => j<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  gnss: (hours = 24, minAircraft = 3) =>
+    j<GnssData>(`/api/gnss?hours=${hours}&min_aircraft=${minAircraft}`),
   studies: () => j<Study[]>('/api/experiments'),
   newStudy: (body:StudyInput) => j<Study>('/api/experiments',{method:'POST',body:JSON.stringify(body)}),
   coverage: () => j<{feet:number; samples:number; km:number; rssi:number|null}[]>('/api/coverage'),
