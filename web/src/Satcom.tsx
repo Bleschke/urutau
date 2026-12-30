@@ -22,17 +22,17 @@ type Props = {
   goto: (tab: string) => void
 }
 
-const SERVICES: { id: SatcomMode; label: string; title: string; desc: string; presets: number[]; wait: string }[] = [
+const SERVICES: { id: SatcomMode; label: string; title: string; desc: string; presets: { f: number; r?: string }[]; wait: string }[] = [
   {
     id: 'stdc', label: 'Inmarsat-C', title: 'Inmarsat-C',
     desc: markApi('Avisos públicos aos navios: segurança marítima (SafetyNET) e avisos do sistema. As mensagens particulares são descartadas.'),
-    presets: [1537.7, 1541.45, 1537.1],
+    presets: [{ f: 1537.7, r: 'AOR-W' }, { f: 1541.45, r: 'AOR-E' }, { f: 1537.1, r: 'IOR' }, { f: 1540.0, r: 'POR' }],
     wait: markApi('Procurando o sinal. O erro do cristal desloca o canal: o programa mede o desvio, tenta por 75 s e passa ao candidato seguinte.'),
   },
   {
     id: 'aero', label: 'Aero', title: 'Inmarsat Aero',
     desc: markApi('ACARS por satélite, do solo para o avião. As mensagens aparecem em Datalink. Cada canal tem a sua taxa.'),
-    presets: [1545.125, 1545.115, 1546.092],
+    presets: [{ f: 1545.125, r: 'P-ch' }, { f: 1545.115, r: 'R-ch' }, { f: 1546.092, r: 'C-ch' }],
     wait: markApi('Procurando o sinal. O erro do cristal desloca o canal: o programa mede o desvio, tenta por 75 s e passa ao candidato seguinte.'),
   },
   {
@@ -43,22 +43,22 @@ const SERVICES: { id: SatcomMode; label: string; title: string; desc: string; pr
   {
     id: 'goes', label: 'GOES', title: 'GOES HRIT',
     desc: markApi('Imagens da Terra e boletins do tempo do GOES. Pede antena parabólica e LNA com filtro em 1,7 GHz.'),
-    presets: [1694.1], wait: markApi('Sem quadros ainda. A primeira imagem completa pode levar meia hora depois de o sinal travar.'),
+    presets: [{ f: 1694.1, r: 'GOES' }], wait: markApi('Sem quadros ainda. A primeira imagem completa pode levar meia hora depois de o sinal travar.'),
   },
   {
     id: 'gk2a', label: 'GK-2A', title: 'GK-2A (Coreia)',
     desc: markApi('Imagens do satélite coreano GK-2A (LRIT), cobrindo a Ásia-Pacífico. Pede antena parabólica e LNA de banda L.'),
-    presets: [1692.14], wait: markApi('Sem quadros ainda. Geoestacionário: a antena tem de apontar para o satélite.'),
+    presets: [{ f: 1692.14, r: 'GK-2A' }], wait: markApi('Sem quadros ainda. Geoestacionário: a antena tem de apontar para o satélite.'),
   },
   {
     id: 'elektro', label: 'Elektro-L', title: 'Elektro-L (Rússia)',
     desc: markApi('Imagens do satélite russo Elektro-L (LRIT), cobrindo Europa e Ásia. Pede antena parabólica e LNA de banda L.'),
-    presets: [1691.0], wait: markApi('Sem quadros ainda. Geoestacionário: a antena tem de apontar para o satélite.'),
+    presets: [{ f: 1691.0, r: 'Elektro' }], wait: markApi('Sem quadros ainda. Geoestacionário: a antena tem de apontar para o satélite.'),
   },
   {
     id: 'iridium', label: 'Iridium', title: 'Iridium',
     desc: markApi('Posição dos satélites Iridium e ACARS. Voz, pager e posição de telefones ficam de fora.'),
-    presets: [1625.4, 1622], wait: markApi('Só rajadas curtas: com antena de banda L e céu aberto, as primeiras posições chegam em minutos.'),
+    presets: [{ f: 1625.4, r: 'ring' }, { f: 1622, r: 'alt' }], wait: markApi('Só rajadas curtas: com antena de banda L e céu aberto, as primeiras posições chegam em minutos.'),
   },
 ]
 const FREQ_KEY = { stdc: 'stdc_freq_mhz', aero: 'aero_freq_mhz', goes: 'goes_freq_mhz', iridium: 'iridium_freq_mhz', gk2a: 'gk2a_freq_mhz', elektro: 'elektro_freq_mhz' } as const
@@ -163,9 +163,9 @@ export function Satcom({ status, visible, busy, center, run, flash, goto }: Prop
         </label>
         {svc.presets.length > 1 ? (
           <div className="presets">
-            {svc.presets.map((f) => (
-              <button key={f} type="button" className={freqs[sel] === f ? 'on' : ''} onClick={() => setFreqs((x) => ({ ...x, [sel]: f }))}>
-                {fmtNum(f, 3)}
+            {svc.presets.map(({ f, r }) => (
+              <button key={f} type="button" className={freqs[sel] === f ? 'on' : ''} onClick={() => setFreqs((x) => ({ ...x, [sel]: f }))} title={r}>
+                {fmtNum(f, 3)}{r ? ` · ${r}` : ''}
               </button>
             ))}
           </div>

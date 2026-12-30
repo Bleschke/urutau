@@ -52,7 +52,7 @@ function colorOf(sym: string, table: string): string {
 export function Aprs({ status, busy, visible, center, run }: Props) {
   const running = isOn(status, 'aprs')
   const { objects, stats } = useObs('aprs', { visible, running, sinceH: 24 * 7 })
-  const [freq, setFreq] = useState(145.57)
+  const [freq, setFreq] = useState(144.39)
   const [gain, setGain] = useState(40)
   const [sel, setSel] = useState<string | null>(null)
   const [track, setTrack] = useState<{ lat: number; lon: number }[]>([])
@@ -127,9 +127,16 @@ export function Aprs({ status, busy, visible, center, run }: Props) {
           <NumField value={gain} digits={1} onChange={setGain} />
         </label>
         <div className="presets">
-          {[145.57, 145.825, 144.39, 144.8].map((f) => (
-            <button key={f} type="button" className={freq === f ? 'on' : ''} onClick={() => setFreq(f)}>
-              {fmtNum(f, 3)}
+          {[
+            { f: 144.39, r: t('Am. do Norte') },
+            { f: 144.8, r: t('Europa') },
+            { f: 144.64, r: t('Japão') },
+            { f: 145.175, r: t('Austrália') },
+            { f: 145.57, r: t('Brasil') },
+            { f: 145.825, r: 'ISS' },
+          ].map(({ f, r }) => (
+            <button key={f} type="button" className={freq === f ? 'on' : ''} onClick={() => setFreq(f)} title={r}>
+              {fmtNum(f, 3)} · {r}
             </button>
           ))}
         </div>

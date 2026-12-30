@@ -107,9 +107,16 @@ export function Ism({ status, busy, visible, run }: Props) {
           <NumField value={gain} digits={1} onChange={setGain} />
         </label>
         <div className="presets">
-          {['433.92', '315', '433.92 315'].map((f) => (
-            <button key={f} type="button" className={freqs === f ? 'on' : ''} onClick={() => setFreqs(f)}>
-              {f.replace(' ', ' + ')}
+          {[
+            { f: '315', r: 'US/JP' },
+            { f: '433.92', r: 'EU/world' },
+            { f: '868.3', r: 'EU' },
+            { f: '915', r: 'US' },
+            { f: '345', r: 'US TPMS' },
+            { f: '433.92 315', r: 'EU+US' },
+          ].map(({ f, r }) => (
+            <button key={f} type="button" className={freqs === f ? 'on' : ''} onClick={() => setFreqs(f)} title={r}>
+              {f.replace(' ', ' + ')} · {r}
             </button>
           ))}
         </div>

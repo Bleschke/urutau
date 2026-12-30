@@ -1229,6 +1229,20 @@ const d: Dict = {
   "Degradadas": "Dégradées",
   "Nenhuma zona degradada na janela — bom sinal.": "Aucune zone dégradée dans la fenêtre — bon signe.",
   "{pct}% degradado · {n} aeronaves": "{pct}% dégradé · {n} aéronefs",
+  '1ª visão': 'Première vue',
+  'Sumiu': 'Perdu',
+  'visível': 'visible',
+  'Am. do Norte': 'Am. du Nord',
+  'Europa': 'Europe',
+  'Japão': 'Japon',
+  'Austrália': 'Australie',
+  'Brasil': 'Brésil',
+  'Máx. retido': 'Max. maintenu',
+  'Mín. retido': 'Min. maintenu',
+  "modo sem receptor próprio": "ce mode n’a pas de récepteur dédié",
+  "receptor sem modo fixo": "le récepteur n’a pas de mode fixe",
+  "feeder sem container próprio": "le feeder n’a pas de conteneur propre",
+  "somente admin": "admin uniquement",
 }
 
 export default d

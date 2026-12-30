@@ -194,7 +194,7 @@ export function AdsbMap({
     }
 
     L.circleMarker(center, { radius: 7, color: '#e8a838', fillColor: '#e8a838', fillOpacity: 1, weight: 2 })
-      .bindPopup('<strong>Receptor</strong>')
+      .bindPopup(`<strong>${t('Receptor')}</strong>`)
       .addTo(layer)
 
     if (showRangeOutline && rangeView !== 'raw' && rangeOutline.length > 2) {
@@ -220,14 +220,14 @@ export function AdsbMap({
     if (showRangeFirst) {
       for (const p of firstContacts.slice(-80)) {
         L.circleMarker([p.lat, p.lon], { radius: 3, color: '#3ddeb5', fillColor: '#3ddeb5', fillOpacity: 0.7, weight: 1 })
-          .bindPopup(`<strong>1ª visão</strong> ${p.flight || p.hex}<br/>${p.km} km · az ${p.bearing}°`)
+          .bindPopup(`<strong>${t('1ª visão')}</strong> ${p.flight || p.hex}<br/>${p.km} km · az ${p.bearing}°`)
           .addTo(layer)
       }
     }
     if (showRangeLast) {
       for (const p of lastContacts.slice(-80)) {
         L.circleMarker([p.lat, p.lon], { radius: 3, color: '#ff6b6b', fillColor: '#ff6b6b', fillOpacity: 0.7, weight: 1 })
-          .bindPopup(`<strong>Sumiu</strong> ${p.flight || p.hex}<br/>${p.km} km · ${p.duration_s ?? '?'}s visível`)
+          .bindPopup(`<strong>${t('Sumiu')}</strong> ${p.flight || p.hex}<br/>${p.km} km · ${p.duration_s ?? '?'}s ${t('visível')}`)
           .addTo(layer)
       }
     }

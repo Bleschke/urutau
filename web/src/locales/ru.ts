@@ -1229,6 +1229,20 @@ const d: Dict = {
   "Degradadas": "Деградация",
   "Nenhuma zona degradada na janela — bom sinal.": "Нет деградированных зон в окне — хороший знак.",
   "{pct}% degradado · {n} aeronaves": "{pct}% деградация · {n} самолётов",
+  '1ª visão': 'Первое появление',
+  'Sumiu': 'Пропал',
+  'visível': 'виден',
+  'Am. do Norte': 'Сев. Америка',
+  'Europa': 'Европа',
+  'Japão': 'Япония',
+  'Austrália': 'Австралия',
+  'Brasil': 'Бразилия',
+  'Máx. retido': 'Макс. удерж.',
+  'Mín. retido': 'Мин. удерж.',
+  "modo sem receptor próprio": "у этого режима нет выделенного приёмника",
+  "receptor sem modo fixo": "у приёмника нет фиксированного режима",
+  "feeder sem container próprio": "у фидера нет своего контейнера",
+  "somente admin": "только админ",
 }
 
 export default d

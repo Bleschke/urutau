@@ -17,7 +17,14 @@ type Props = {
   run: (mode: string, opts: { gain?: number; freq?: number }) => Promise<void>
 }
 
-const PRESETS = [4.346, 7.88, 9.982, 12.786, 16.135] // faixas comuns de radiofax (MHz, USB)
+// Estações de radiofax por região (frequência da portadora em MHz; recepção em USB)
+const PRESETS: { f: number; r: string }[] = [
+  { f: 4.3179, r: 'NMG US' }, { f: 8.5039, r: 'NMG US' }, { f: 12.7899, r: 'NMG US' },
+  { f: 9.9825, r: 'KVM70 HI' }, { f: 16.135, r: 'KVM70 HI' },
+  { f: 3.855, r: 'DWD DE' }, { f: 7.880, r: 'DWD DE' }, { f: 13.8825, r: 'DWD DE' },
+  { f: 4.610, r: 'GYA UK' }, { f: 11.0865, r: 'GYA UK' },
+  { f: 3.6225, r: 'JMH JP' }, { f: 13.9885, r: 'JMH JP' },
+]
 
 export function Wefax({ status, busy, visible, flash, run }: Props) {
   const { canControl } = useAuth()
@@ -83,9 +90,9 @@ export function Wefax({ status, busy, visible, flash, run }: Props) {
               <NumField value={gain} digits={1} onChange={setGain} />
             </label>
             <div className="presets">
-              {PRESETS.map((f) => (
-                <button key={f} type="button" className={freq === f ? 'on' : ''} onClick={() => setFreq(f)}>
-                  {fmtNum(f, 3)}
+              {PRESETS.map(({ f, r }) => (
+                <button key={`${f}-${r}`} type="button" className={freq === f ? 'on' : ''} onClick={() => setFreq(f)} title={r}>
+                  {fmtNum(f, 3)} · {r}
                 </button>
               ))}
             </div>

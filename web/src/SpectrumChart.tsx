@@ -60,8 +60,8 @@ export function SpectrumChart({ points, markersMhz = [], peaks = [], theme, rows
       <select aria-label={t('Espectro')} value={metric} onChange={e=>setMetric(e.target.value)}>
         <option value="now">{t('agora')}</option>
         <option disabled={scans<2} value="prev">{t('Varredura anterior')}</option>
-        <option disabled={!scans} value="max">Max hold</option>
-        <option disabled={!scans} value="min">Min hold</option>
+        <option disabled={!scans} value="max">{t('Máx. retido')}</option>
+        <option disabled={!scans} value="min">{t('Mín. retido')}</option>
         <option disabled={!scans} value="occ">{t('Ocupação')} · ≥ +8 dB · n={scans}</option>
       </select>
       {[1,2,4,8].map(z=><button key={z} className={zoom===z?'on':''} onClick={()=>setZoom(z)}>{z}×</button>)}

@@ -49,4 +49,8 @@ export const API_MESSAGES = [
   markApi('frequência fora da faixa deste serviço'),
   markApi('taxa do Aero inválida: use 600, 1200 ou 10500'),
   markApi('o decodificador do Iridium não está na imagem: ponha IRIDIUM=1 no .env e rode ./install.sh'),
+  markApi('modo sem receptor próprio'),
+  markApi('receptor sem modo fixo'),
+  markApi('feeder sem container próprio'),
+  markApi('somente admin'),
 ]
