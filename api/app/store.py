@@ -45,7 +45,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ism_freqs": [433.92],
     "ism_gain": 0.0,  # 0 = AGC no rtl_433
     "ism_hop_s": 60,
-    "aprs_freq_mhz": 145.570,  # frequência APRS do Brasil
+    "aprs_freq_mhz": 144.390,  # APRS primário na América do Norte (144,800 Europa, 145,570 Brasil, 145,825 ISS)
     "aprs_gain": 40.0,
     "sonde_gain": 40.0,
     "sonde_min_mhz": 400.05,

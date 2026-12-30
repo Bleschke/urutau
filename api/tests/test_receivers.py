@@ -272,3 +272,26 @@ def test_oito_receptores_e_memoria_usb(monkeypatch, tmp_path):
     for ok in ("128", "0"):  # 0 = sem limite
         f.write_text(ok)
         assert usbrecover.low_usb_memory(8, str(f)) is None
+
+
+def test_mirror_globals_sincroniza_config_por_modo():
+    # a sintonia de um receptor dedicado deve espelhar nas chaves globais que as abas leem
+    clean = [
+        {"serial": "A", "mode": "adsb"},
+        {"serial": "B", "mode": "aprs", "freq": 144.39, "gain": 42.0},
+        {"serial": "C", "mode": "ism", "freqs": [433.92, 915.0], "gain": 38.0},
+        {"serial": "D", "mode": "aero", "freq": 1545.0},  # satcom → satcom_gain, aero_freq_mhz
+    ]
+    g = receivers._mirror_globals(clean)
+    assert g["aprs_freq_mhz"] == 144.39
+    assert g["aprs_gain"] == 42.0
+    assert g["ism_freqs"] == [433.92, 915.0]
+    assert g["ism_gain"] == 38.0
+    assert g["aero_freq_mhz"] == 1545.0
+    # serviços de imagem satcom também espelham (antes faltavam no mapa)
+    g2 = receivers._mirror_globals([{"serial": "E", "mode": "gk2a", "freq": 1692.14, "gain": 41.0},
+                                    {"serial": "F", "mode": "elektro", "freq": 1691.0}])
+    assert g2["gk2a_freq_mhz"] == 1692.14 and g2["elektro_freq_mhz"] == 1691.0
+    assert g2["satcom_gain"] == 41.0
+    # adsb não tem chave de frequência global; não deve aparecer
+    assert "adsb_freq_mhz" not in g

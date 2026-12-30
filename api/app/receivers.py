@@ -26,6 +26,42 @@ FIXED = ("acars", "vdl2", "ais", "ism", "aprs", "sonde", "fm", "airband", "uat",
          "stdc", "aero", "orbcomm", "goes", "iridium", "dapnet", "gk2a", "elektro", "twotone", "beacon406", "wefax")
 ROLES = ("main", "adsb", "sat", *FIXED)
 UNIQUE = ("main", "adsb", "sat", "sonde", "uat", *satcom.MODES)  # os demais modos podem se repetir (ISM em 433 e em 915, por exemplo)
+
+# Espelha a sintonia de um receptor dedicado nas chaves globais por modo do config,
+# que são de onde as abas dos decodificadores leem a frequência/ganho mostrados.
+# Sem isso, uma aba de um dongle dedicado mostraria o padrão global (ex.: APRS 145,57)
+# em vez da frequência real do receptor — e "Escutar" nesse padrão re-sintonizaria errado.
+FREQ_KEY = {
+    "fm": "fm_freq_mhz", "airband": "airband_freq_mhz", "aprs": "aprs_freq_mhz",
+    "dapnet": "dapnet_freq_mhz", "twotone": "two_tone_freq_mhz",
+    "beacon406": "beacon406_freq_mhz", "wefax": "wefax_freq_mhz",
+    "stdc": "stdc_freq_mhz", "aero": "aero_freq_mhz", "goes": "goes_freq_mhz", "iridium": "iridium_freq_mhz",
+    "gk2a": "gk2a_freq_mhz", "elektro": "elektro_freq_mhz",
+}
+GAIN_KEY = {
+    "fm": "fm_gain", "airband": "airband_gain", "aprs": "aprs_gain",
+    "dapnet": "dapnet_gain", "twotone": "two_tone_gain",
+    "beacon406": "beacon406_gain", "wefax": "wefax_gain",
+    "ais": "ais_gain", "ism": "ism_gain", "sonde": "sonde_gain",
+    "acars": "datalink_gain", "vdl2": "datalink_gain",
+    "stdc": "satcom_gain", "aero": "satcom_gain", "orbcomm": "satcom_gain",
+    "goes": "satcom_gain", "iridium": "satcom_gain", "gk2a": "satcom_gain", "elektro": "satcom_gain",
+}
+MANYFREQ_KEY = {"acars": "acars_freqs", "vdl2": "vdl2_freqs", "ism": "ism_freqs"}
+
+
+def _mirror_globals(clean: list[dict[str, Any]]) -> dict[str, Any]:
+    """Chaves globais por modo a atualizar a partir dos receptores dedicados."""
+    out: dict[str, Any] = {}
+    for e in clean:
+        mode, freq, gain, freqs = e.get("mode"), e.get("freq"), e.get("gain"), e.get("freqs")
+        if freq is not None and mode in FREQ_KEY:
+            out[FREQ_KEY[mode]] = freq
+        if gain is not None and mode in GAIN_KEY:
+            out[GAIN_KEY[mode]] = gain
+        if freqs and mode in MANYFREQ_KEY:
+            out[MANYFREQ_KEY[mode]] = freqs
+    return out
 TICK_S = 3.0
 STABLE_S = 120.0  # rodou isso sem cair: zera a contagem de falhas
 BACKOFF_MAX_S = 60.0
@@ -360,7 +396,7 @@ def save(items: list[dict[str, Any]]) -> str:
     if err:
         return err
     before = (sdr.has_main(), sdr.sdr_serial(), sdr.dual(), sdr.adsb_serial())
-    store.save_config({"receivers": clean})
+    store.save_config({"receivers": clean, **_mirror_globals(clean)})
     changed = (sdr.has_main(), sdr.sdr_serial(), sdr.dual(), sdr.adsb_serial()) != before
     applying = True
 
