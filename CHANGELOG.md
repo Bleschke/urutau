@@ -4,6 +4,19 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 
 ## [Não lançado]
 
+### Traduções
+
+- Textos que escapavam da tradução e apareciam sempre em português (ou inglês) agora seguem o idioma escolhido: os balões do mapa ADS-B ("Receptor", "1ª visão", "Sumiu", "visível"), as opções "Máx./Mín. retido" do espectro, os rótulos de região do APRS e algumas mensagens de erro da API (receptor/feeder/admin). Todos os cinco idiomas completos.
+
+### Presets por região
+
+- Atalhos de frequência com rótulo de região em vários decodificadores, não só Brasil/Europa: ISM (315 US/JP, 433,92 EU, 868,3 EU, 915 US, 345 TPMS US), APRS (América do Norte, Europa, Japão, Austrália, Brasil, ISS), WEFAX (estações NMG/KVM70 EUA, DWD Alemanha, GYA Reino Unido, JMH Japão) e Inmarsat-C por região oceânica (AOR-W, AOR-E, IOR, POR). As sugestões na aba Receptores acompanham.
+
+### Correções
+
+- Receptor dedicado: a frequência/ganho ajustados num dongle fixo (ex.: APRS) agora são espelhados nas chaves globais por modo, então a aba do decodificador mostra a sintonia real do receptor em vez do padrão global — antes a aba parecia "voltar" ao padrão a cada recarga, e "Escutar" nesse padrão re-sintonizava o dongle errado.
+- Frequência APRS padrão agora é 144,390 MHz (América do Norte); antes vinha 145,570 (Brasil), o que não recebia nada nos EUA. Configurações já salvas não mudam sozinhas — basta definir a frequência uma vez.
+
 ### Mais decodificadores e utilidades
 
 - GNSS: zonas prováveis de interferência (jamming/spoofing) derivadas da qualidade de posição (NIC/NACp) que as aeronaves transmitem por ADS-B — mapa por célula com a fração de aeronaves com navegação degradada, na técnica do gpsjam.org. Aba própria, com janela de 6 h/24 h/7 d e tabela das células mais afetadas.
